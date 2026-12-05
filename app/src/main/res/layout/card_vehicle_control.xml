@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="240dp"
+    android:layout_height="100dp"
+    android:orientation="horizontal"
+    android:background="@drawable/card_background_rounded"
+    android:padding="8dp"
+    android:layout_marginEnd="10dp"
+    android:elevation="4dp"
+    android:gravity="center_vertical">
+
+    <!-- Иконка автомобиля -->
+    <LinearLayout
+        android:id="@+id/btn_vehicle_car"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.15"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?attr/selectableItemBackground">
+
+        <ImageView
+            android:id="@+id/img_car"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
+
+    <!-- Блокировка / разблокировка дверей -->
+    <LinearLayout
+        android:id="@+id/btn_lock_unlock"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.85"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?attr/selectableItemBackground">
+
+        <ImageView
+            android:id="@+id/img_lock_unlock"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
+
+    <!-- Багажник -->
+    <LinearLayout
+        android:id="@+id/btn_trunk"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="0.85"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:background="?attr/selectableItemBackground">
+
+        <ImageView
+            android:id="@+id/img_trunk"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
+
+    <!-- Настраиваемые параметры телеметрии (12В, температура и т.д.) -->
+    <LinearLayout
+        android:id="@+id/vc_info_container"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_weight="1.25"
+        android:orientation="vertical"
+        android:gravity="center_vertical"
+        android:paddingStart="6dp">
+
+        <LinearLayout
+            android:id="@+id/vc_slot_1"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/text_vc_label_1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Бортсеть 12В"
+                android:textSize="9sp"
+                android:textColor="@color/dark_tech_text_secondary"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false" />
+
+            <TextView
+                android:id="@+id/text_vc_val_1"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="--"
+                android:textSize="13sp"
+                android:textColor="@color/card_accent"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/vc_slot_2"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/text_vc_label_2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Салон / Улица"
+                android:textSize="9sp"
+                android:textColor="@color/dark_tech_text_secondary"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false" />
+
+            <TextView
+                android:id="@+id/text_vc_val_2"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="--"
+                android:textSize="13sp"
+                android:textColor="@color/dark_tech_text"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:includeFontPadding="false" />
+        </LinearLayout>
+    </LinearLayout>
+
+</LinearLayout>
