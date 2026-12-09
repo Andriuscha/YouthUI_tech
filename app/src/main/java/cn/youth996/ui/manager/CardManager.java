@@ -184,6 +184,8 @@ public class CardManager {
         applyCardShell(techInfoCard, CardPreferences.CARD_TECH, targetHeightPx, paddingPx, cornerPx, alphaPct, elevationPx, density);
         applyCardShell(frequentAppsCard, CardPreferences.CARD_APPS, targetHeightPx, paddingPx, cornerPx, alphaPct, elevationPx, density);
 
+        applyTaskbarOpacity();
+
         applyNavigationConfig(buttonSizePx, iconSizePx);
         applyMusicConfig(targetHeightDp, textScale, density);
         applyVehicleControlConfig(targetHeightDp, iconSizePx, textScale, density);
@@ -239,11 +241,29 @@ public class CardManager {
         return gd;
     }
 
+    /** pct — реальная непрозрачность в процентах (100 = полностью непрозрачный цвет) */
     private static int withScaledAlpha(int color, int pct) {
-        int origA = Color.alpha(color);
-        if (origA == 0) origA = 255;
-        int scaled = Math.max(20, Math.min(255, Math.round(origA * (pct / 100f))));
+        int scaled = Math.max(13, Math.min(255, Math.round(255f * pct / 100f)));
         return (color & 0x00FFFFFF) | (scaled << 24);
+    }
+
+    /** Фон нижней панели рабочего стола с учётом настройки непрозрачности */
+    private void applyTaskbarOpacity() {
+        View bar = activity.findViewById(R.id.taskbar);
+        if (bar == null) {
+            return;
+        }
+        int pct = CardPreferences.getTaskbarOpacityPct(activity);
+        int start = ContextCompat.getColor(activity, R.color.taskbar_gradient_start_night);
+        int center = ContextCompat.getColor(activity, R.color.taskbar_gradient_center_night);
+        int end = ContextCompat.getColor(activity, R.color.taskbar_gradient_end_night);
+        if (pct >= 0) {
+            start = withScaledAlpha(start, pct);
+            center = withScaledAlpha(center, pct);
+            end = withScaledAlpha(end, pct);
+        }
+        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{start, center, end}));
     }
 
     private void applyNavigationConfig(int buttonSizePx, int iconSizePx) {

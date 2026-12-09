@@ -20,6 +20,7 @@ import java.util.List;
 import cn.youth996.ui.R;
 import cn.youth996.ui.core.CardConfigDialogs;
 import cn.youth996.ui.core.CardPreferences;
+import cn.youth996.ui.service.GlobalBarService;
 import cn.youth996.ui.telemetry.BydMetricRegistry;
 
 public class SettingsCardsFragment extends Fragment {
@@ -30,6 +31,8 @@ public class SettingsCardsFragment extends Fragment {
     private SeekBar seekbarCardWidthScale;
     private SeekBar seekbarCardCornerRadius;
     private SeekBar seekbarCardAlpha;
+    private SeekBar seekbarTaskbarAlpha;
+    private TextView textTaskbarAlphaValue;
     private TextView textCardHeightValue;
     private TextView textCardWidthScaleValue;
     private TextView textCardCornerValue;
@@ -68,6 +71,8 @@ public class SettingsCardsFragment extends Fragment {
         seekbarCardWidthScale = view.findViewById(R.id.seekbar_card_width_scale);
         seekbarCardCornerRadius = view.findViewById(R.id.seekbar_card_corner_radius);
         seekbarCardAlpha = view.findViewById(R.id.seekbar_card_alpha);
+        seekbarTaskbarAlpha = view.findViewById(R.id.seekbar_taskbar_alpha);
+        textTaskbarAlphaValue = view.findViewById(R.id.text_taskbar_alpha_value);
         textCardHeightValue = view.findViewById(R.id.text_card_height_value);
         textCardWidthScaleValue = view.findViewById(R.id.text_card_width_scale_value);
         textCardCornerValue = view.findViewById(R.id.text_card_corner_value);
@@ -120,10 +125,17 @@ public class SettingsCardsFragment extends Fragment {
 
         int cardAlpha = CardPreferences.getCardAlphaPct(ctx);
         if (seekbarCardAlpha != null) {
-            seekbarCardAlpha.setProgress(Math.max(0, cardAlpha - 15));
+            seekbarCardAlpha.setProgress(Math.max(0, cardAlpha - CardPreferences.MIN_OPACITY_PCT));
         }
         if (textCardAlphaValue != null) {
             textCardAlphaValue.setText(cardAlpha + "%");
+        }
+        int taskbarAlpha = CardPreferences.taskbarOpacityPctForSlider(ctx);
+        if (seekbarTaskbarAlpha != null) {
+            seekbarTaskbarAlpha.setProgress(Math.max(0, taskbarAlpha - CardPreferences.MIN_OPACITY_PCT));
+        }
+        if (textTaskbarAlphaValue != null) {
+            textTaskbarAlphaValue.setText(taskbarAlpha + "%");
         }
 
         if (switchCardShadow != null) {
@@ -204,13 +216,32 @@ public class SettingsCardsFragment extends Fragment {
             seekbarCardAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    int val = 15 + progress;
+                    int val = CardPreferences.MIN_OPACITY_PCT + progress;
                     if (textCardAlphaValue != null) {
                         textCardAlphaValue.setText(val + "%");
                     }
                     if (fromUser && getContext() != null) {
                         CardPreferences.setCardAlphaPct(requireContext(), val);
                         CardConfigDialogs.notifyCardsAndWidgetsChanged(requireContext());
+                    }
+                }
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+        }
+
+        if (seekbarTaskbarAlpha != null) {
+            seekbarTaskbarAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    int val = CardPreferences.MIN_OPACITY_PCT + progress;
+                    if (textTaskbarAlphaValue != null) {
+                        textTaskbarAlphaValue.setText(val + "%");
+                    }
+                    if (fromUser && getContext() != null) {
+                        CardPreferences.setTaskbarOpacityPct(requireContext(), val);
+                        CardConfigDialogs.notifyCardsAndWidgetsChanged(requireContext());
+                        GlobalBarService.refreshTaskbarOpacity();
                     }
                 }
                 @Override public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -233,7 +264,9 @@ public class SettingsCardsFragment extends Fragment {
                 CardPreferences.setCardHeightDp(ctx, CardPreferences.DEFAULT_HEIGHT_DP);
                 CardPreferences.setCardWidthScalePct(ctx, CardPreferences.DEFAULT_WIDTH_SCALE);
                 CardPreferences.setCardCornerRadiusDp(ctx, 16);
-                CardPreferences.setCardAlphaPct(ctx, 85);
+                CardPreferences.setCardAlphaPct(ctx, CardPreferences.defaultCardAlphaPct(ctx));
+                CardPreferences.clearTaskbarOpacity(ctx);
+                GlobalBarService.refreshTaskbarOpacity();
                 CardPreferences.setCardShadow(ctx, true);
                 for (String id : CardPreferences.ALL_CARD_IDS) {
                     CardPreferences.setCustomCardWidthDp(ctx, id, 0);

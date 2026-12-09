@@ -34,6 +34,7 @@ public final class SteeringKeyManager {
     /** Доступные действия: {идентификатор, название}. Идентификатор — команда GlobalBarService. */
     public static final String[][] ACTIONS = {
             {"climate", "Окно климата"},
+            {"seats", "Окно подогрева сидений"},
             {"map", "Карта (окно поверх приложений)"},
             {"tech", "Техпанель BYD"},
             {"music", "Музыка"},
@@ -43,6 +44,12 @@ public final class SteeringKeyManager {
             {"home", "Домой"},
             {"back", "Назад"},
             {"recents", "Недавние приложения"},
+            // Работают только пока открыто окно климата или подогрева сидений, иначе кнопка
+            // ведёт себя как обычно (трек / громкость)
+            {"popup_next", "В окне: «вперёд» (обдув + / сиденье водителя)"},
+            {"popup_prev", "В окне: «назад» (обдув − / сиденье пассажира)"},
+            {"popup_up", "В окне климата: колесо вверх (температура +)"},
+            {"popup_down", "В окне климата: колесо вниз (температура −)"},
     };
 
     /** Одна запись: набор кодов клавиш одной физической кнопки и её действие. */
@@ -256,6 +263,21 @@ public final class SteeringKeyManager {
             return true; // пока идёт обучение, нажатия в систему не отдаём
         }
         final Entry entry = find(ctx, code);
+        // Пока открыто окно климата или сидений, кнопки трека и колесо громкости управляют им.
+        // Коды по умолчанию — стандартные клавиши; свои можно назначить в разделе «Кнопки руля».
+        final String role = entry != null
+                ? (entry.action.startsWith("popup_") ? entry.action : null)
+                : defaultPopupRole(code);
+        if (role != null) {
+            if (!GlobalBarService.popupConsumesKey(role)) {
+                return false; // окна нет — кнопка работает как обычно
+            }
+            if (firstDown) {
+                Log.i(TAG, "Кнопка руля в окне: " + role + " (code=" + code + ")");
+                MAIN.post(() -> GlobalBarService.popupKey(role));
+            }
+            return true;
+        }
         if (entry == null) {
             return false;
         }
@@ -275,6 +297,23 @@ public final class SteeringKeyManager {
             }
         }
         return true;
+    }
+
+    private static String defaultPopupRole(int code) {
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                return "popup_next";
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                return "popup_prev";
+            case KeyEvent.KEYCODE_VOLUME_UP:
+                return "popup_up";
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+                return "popup_down";
+            default:
+                return null;
+        }
     }
 
     private static void execute(Context ctx, String action) {

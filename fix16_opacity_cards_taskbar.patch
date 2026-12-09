@@ -1,0 +1,343 @@
+diff --git a/app/src/main/java/cn/youth996/ui/core/CardPreferences.java b/app/src/main/java/cn/youth996/ui/core/CardPreferences.java
+index ceed8c5..e09fb30 100644
+--- a/app/src/main/java/cn/youth996/ui/core/CardPreferences.java
++++ b/app/src/main/java/cn/youth996/ui/core/CardPreferences.java
+@@ -2,8 +2,11 @@ package cn.youth996.ui.core;
+ 
+ import android.content.Context;
+ import android.content.SharedPreferences;
++import android.graphics.Color;
+ import android.text.TextUtils;
+ 
++import androidx.core.content.ContextCompat;
++
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.Collections;
+@@ -41,6 +44,11 @@ public final class CardPreferences {
+     public static final String KEY_CARD_WIDTH_SCALE = "card_width_scale";
+     public static final String KEY_CARD_CORNER_RADIUS = "card_corner_radius";
+     public static final String KEY_CARD_ALPHA = "card_alpha";
++    /** Абсолютная непрозрачность карточек, % (100 = полностью непрозрачные) */
++    public static final String KEY_CARD_OPACITY = "card_opacity";
++    /** Абсолютная непрозрачность нижней панели, %; пока не задана — прежний вид */
++    public static final String KEY_TASKBAR_OPACITY = "taskbar_opacity";
++    public static final int MIN_OPACITY_PCT = 5;
+     public static final String KEY_CARD_SHADOW = "card_shadow";
+ 
+     // Ключи содержимого карточек
+@@ -143,12 +151,60 @@ public final class CardPreferences {
+         prefs(ctx).edit().putInt(KEY_CARD_CORNER_RADIUS, clamp(radiusDp, 0, 30)).apply();
+     }
+ 
++    /**
++     * Непрозрачность карточек в процентах. Раньше значение умножалось на прозрачность цвета
++     * темы (в тёмной теме она 40%), поэтому даже «100%» оставалось полупрозрачным. Теперь число
++     * означает реальную непрозрачность; старое значение один раз пересчитывается так, чтобы вид
++     * карточек не изменился.
++     */
+     public static int getCardAlphaPct(Context ctx) {
+-        return clamp(prefs(ctx).getInt(KEY_CARD_ALPHA, 85), 15, 100);
++        SharedPreferences p = prefs(ctx);
++        if (p.contains(KEY_CARD_OPACITY)) {
++            return clamp(p.getInt(KEY_CARD_OPACITY, 100), MIN_OPACITY_PCT, 100);
++        }
++        int legacy = p.getInt(KEY_CARD_ALPHA, 85);
++        return clamp(Math.round(legacy * themeCardBasePct(ctx) / 100f), MIN_OPACITY_PCT, 100);
+     }
+ 
+     public static void setCardAlphaPct(Context ctx, int alphaPct) {
+-        prefs(ctx).edit().putInt(KEY_CARD_ALPHA, clamp(alphaPct, 15, 100)).apply();
++        prefs(ctx).edit().putInt(KEY_CARD_OPACITY, clamp(alphaPct, MIN_OPACITY_PCT, 100)).apply();
++    }
++
++    /** Значение «по умолчанию» (прежний вид карточек) */
++    public static int defaultCardAlphaPct(Context ctx) {
++        return clamp(Math.round(85 * themeCardBasePct(ctx) / 100f), MIN_OPACITY_PCT, 100);
++    }
++
++    /** Непрозрачность цвета карточки в текущей теме, % */
++    private static int themeCardBasePct(Context ctx) {
++        int a = Color.alpha(ContextCompat.getColor(ctx, cn.youth996.ui.R.color.card_gradient_center_night));
++        return Math.max(1, Math.round(a * 100f / 255f));
++    }
++
++    /** Непрозрачность нижней панели, %; -1 — пользователь ничего не задавал (прежний вид) */
++    public static int getTaskbarOpacityPct(Context ctx) {
++        SharedPreferences p = prefs(ctx);
++        return p.contains(KEY_TASKBAR_OPACITY)
++                ? clamp(p.getInt(KEY_TASKBAR_OPACITY, 100), MIN_OPACITY_PCT, 100) : -1;
++    }
++
++    public static void setTaskbarOpacityPct(Context ctx, int pct) {
++        prefs(ctx).edit().putInt(KEY_TASKBAR_OPACITY, clamp(pct, MIN_OPACITY_PCT, 100)).apply();
++    }
++
++    public static void clearTaskbarOpacity(Context ctx) {
++        prefs(ctx).edit().remove(KEY_TASKBAR_OPACITY).apply();
++    }
++
++    /** Значение для ползунка: заданное или прежнее (прозрачность цвета панели рабочего стола) */
++    public static int taskbarOpacityPctForSlider(Context ctx) {
++        int v = getTaskbarOpacityPct(ctx);
++        if (v >= 0) {
++            return v;
++        }
++        int a = Color.alpha(ContextCompat.getColor(ctx,
++                cn.youth996.ui.R.color.taskbar_gradient_center_night));
++        return clamp(Math.round(a * 100f / 255f), MIN_OPACITY_PCT, 100);
+     }
+ 
+     public static boolean isCardShadow(Context ctx) {
+diff --git a/app/src/main/java/cn/youth996/ui/manager/CardManager.java b/app/src/main/java/cn/youth996/ui/manager/CardManager.java
+index 7827b81..68184de 100644
+--- a/app/src/main/java/cn/youth996/ui/manager/CardManager.java
++++ b/app/src/main/java/cn/youth996/ui/manager/CardManager.java
+@@ -184,6 +184,8 @@ public class CardManager {
+         applyCardShell(techInfoCard, CardPreferences.CARD_TECH, targetHeightPx, paddingPx, cornerPx, alphaPct, elevationPx, density);
+         applyCardShell(frequentAppsCard, CardPreferences.CARD_APPS, targetHeightPx, paddingPx, cornerPx, alphaPct, elevationPx, density);
+ 
++        applyTaskbarOpacity();
++
+         applyNavigationConfig(buttonSizePx, iconSizePx);
+         applyMusicConfig(targetHeightDp, textScale, density);
+         applyVehicleControlConfig(targetHeightDp, iconSizePx, textScale, density);
+@@ -239,13 +241,31 @@ public class CardManager {
+         return gd;
+     }
+ 
++    /** pct — реальная непрозрачность в процентах (100 = полностью непрозрачный цвет) */
+     private static int withScaledAlpha(int color, int pct) {
+-        int origA = Color.alpha(color);
+-        if (origA == 0) origA = 255;
+-        int scaled = Math.max(20, Math.min(255, Math.round(origA * (pct / 100f))));
++        int scaled = Math.max(13, Math.min(255, Math.round(255f * pct / 100f)));
+         return (color & 0x00FFFFFF) | (scaled << 24);
+     }
+ 
++    /** Фон нижней панели рабочего стола с учётом настройки непрозрачности */
++    private void applyTaskbarOpacity() {
++        View bar = activity.findViewById(R.id.taskbar);
++        if (bar == null) {
++            return;
++        }
++        int pct = CardPreferences.getTaskbarOpacityPct(activity);
++        int start = ContextCompat.getColor(activity, R.color.taskbar_gradient_start_night);
++        int center = ContextCompat.getColor(activity, R.color.taskbar_gradient_center_night);
++        int end = ContextCompat.getColor(activity, R.color.taskbar_gradient_end_night);
++        if (pct >= 0) {
++            start = withScaledAlpha(start, pct);
++            center = withScaledAlpha(center, pct);
++            end = withScaledAlpha(end, pct);
++        }
++        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
++                new int[]{start, center, end}));
++    }
++
+     private void applyNavigationConfig(int buttonSizePx, int iconSizePx) {
+         if (navigationCard == null) return;
+         boolean showShortcuts = CardPreferences.isNavShowShortcuts(activity);
+diff --git a/app/src/main/java/cn/youth996/ui/service/GlobalBarService.java b/app/src/main/java/cn/youth996/ui/service/GlobalBarService.java
+index 7321ca2..7ecf600 100644
+--- a/app/src/main/java/cn/youth996/ui/service/GlobalBarService.java
++++ b/app/src/main/java/cn/youth996/ui/service/GlobalBarService.java
+@@ -47,6 +47,7 @@ import cn.youth996.ui.R;
+ import cn.youth996.ui.adb.AdbEnhancedClient;
+ import cn.youth996.ui.carcontrol.AcCoreBridge;
+ import cn.youth996.ui.carcontrol.CarSdkHelper;
++import cn.youth996.ui.core.CardPreferences;
+ import cn.youth996.ui.core.DesktopCardSettings;
+ import cn.youth996.ui.core.CastDisplayManager;
+ import cn.youth996.ui.core.FloatingWindowManager;
+@@ -511,13 +512,36 @@ public class GlobalBarService extends Service {
+         imgWindLevel = null;
+     }
+ 
+-    /** 绑定与桌面共用的任务栏控件与交互 */
+-    private void bindTaskbar(View root) {
++    /** Цвет фона нижней панели поверх приложений с учётом настройки непрозрачности */
++    private int taskbarBackgroundColor() {
+         // 悬浮在其他应用上时，用更实的底色保证任务栏清晰可辨
+-        int taskbarColor = getResources().getColor(
++        int color = getResources().getColor(
+                 isNightMode() ? R.color.taskbar_overlay_night : R.color.taskbar_overlay_light,
+                 getTheme());
+-        root.setBackgroundColor(taskbarColor);
++        int pct = CardPreferences.getTaskbarOpacityPct(this);
++        if (pct >= 0) {
++            int alpha = Math.max(13, Math.min(255, Math.round(255f * pct / 100f)));
++            color = (color & 0x00FFFFFF) | (alpha << 24);
++        }
++        return color;
++    }
++
++    /** Применить настройку непрозрачности к уже показанной нижней панели */
++    public static void refreshTaskbarOpacity() {
++        final GlobalBarService service = instance;
++        if (service == null) {
++            return;
++        }
++        service.handler.post(() -> {
++            if (service.navBarAdded && service.navBarView != null) {
++                service.navBarView.setBackgroundColor(service.taskbarBackgroundColor());
++            }
++        });
++    }
++
++    /** 绑定与桌面共用的任务栏控件与交互 */
++    private void bindTaskbar(View root) {
++        root.setBackgroundColor(taskbarBackgroundColor());
+ 
+         acTempText = root.findViewById(R.id.ac_temp_text);
+         imgAcPower = root.findViewById(R.id.img_ac_power);
+diff --git a/app/src/main/java/cn/youth996/ui/settings/SettingsCardsFragment.java b/app/src/main/java/cn/youth996/ui/settings/SettingsCardsFragment.java
+index 3492aeb..a62f690 100644
+--- a/app/src/main/java/cn/youth996/ui/settings/SettingsCardsFragment.java
++++ b/app/src/main/java/cn/youth996/ui/settings/SettingsCardsFragment.java
+@@ -20,6 +20,7 @@ import java.util.List;
+ import cn.youth996.ui.R;
+ import cn.youth996.ui.core.CardConfigDialogs;
+ import cn.youth996.ui.core.CardPreferences;
++import cn.youth996.ui.service.GlobalBarService;
+ import cn.youth996.ui.telemetry.BydMetricRegistry;
+ 
+ public class SettingsCardsFragment extends Fragment {
+@@ -30,6 +31,8 @@ public class SettingsCardsFragment extends Fragment {
+     private SeekBar seekbarCardWidthScale;
+     private SeekBar seekbarCardCornerRadius;
+     private SeekBar seekbarCardAlpha;
++    private SeekBar seekbarTaskbarAlpha;
++    private TextView textTaskbarAlphaValue;
+     private TextView textCardHeightValue;
+     private TextView textCardWidthScaleValue;
+     private TextView textCardCornerValue;
+@@ -68,6 +71,8 @@ public class SettingsCardsFragment extends Fragment {
+         seekbarCardWidthScale = view.findViewById(R.id.seekbar_card_width_scale);
+         seekbarCardCornerRadius = view.findViewById(R.id.seekbar_card_corner_radius);
+         seekbarCardAlpha = view.findViewById(R.id.seekbar_card_alpha);
++        seekbarTaskbarAlpha = view.findViewById(R.id.seekbar_taskbar_alpha);
++        textTaskbarAlphaValue = view.findViewById(R.id.text_taskbar_alpha_value);
+         textCardHeightValue = view.findViewById(R.id.text_card_height_value);
+         textCardWidthScaleValue = view.findViewById(R.id.text_card_width_scale_value);
+         textCardCornerValue = view.findViewById(R.id.text_card_corner_value);
+@@ -120,11 +125,18 @@ public class SettingsCardsFragment extends Fragment {
+ 
+         int cardAlpha = CardPreferences.getCardAlphaPct(ctx);
+         if (seekbarCardAlpha != null) {
+-            seekbarCardAlpha.setProgress(Math.max(0, cardAlpha - 15));
++            seekbarCardAlpha.setProgress(Math.max(0, cardAlpha - CardPreferences.MIN_OPACITY_PCT));
+         }
+         if (textCardAlphaValue != null) {
+             textCardAlphaValue.setText(cardAlpha + "%");
+         }
++        int taskbarAlpha = CardPreferences.taskbarOpacityPctForSlider(ctx);
++        if (seekbarTaskbarAlpha != null) {
++            seekbarTaskbarAlpha.setProgress(Math.max(0, taskbarAlpha - CardPreferences.MIN_OPACITY_PCT));
++        }
++        if (textTaskbarAlphaValue != null) {
++            textTaskbarAlphaValue.setText(taskbarAlpha + "%");
++        }
+ 
+         if (switchCardShadow != null) {
+             switchCardShadow.setChecked(CardPreferences.isCardShadow(ctx));
+@@ -204,7 +216,7 @@ public class SettingsCardsFragment extends Fragment {
+             seekbarCardAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                 @Override
+                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+-                    int val = 15 + progress;
++                    int val = CardPreferences.MIN_OPACITY_PCT + progress;
+                     if (textCardAlphaValue != null) {
+                         textCardAlphaValue.setText(val + "%");
+                     }
+@@ -218,6 +230,25 @@ public class SettingsCardsFragment extends Fragment {
+             });
+         }
+ 
++        if (seekbarTaskbarAlpha != null) {
++            seekbarTaskbarAlpha.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++                @Override
++                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
++                    int val = CardPreferences.MIN_OPACITY_PCT + progress;
++                    if (textTaskbarAlphaValue != null) {
++                        textTaskbarAlphaValue.setText(val + "%");
++                    }
++                    if (fromUser && getContext() != null) {
++                        CardPreferences.setTaskbarOpacityPct(requireContext(), val);
++                        CardConfigDialogs.notifyCardsAndWidgetsChanged(requireContext());
++                        GlobalBarService.refreshTaskbarOpacity();
++                    }
++                }
++                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
++                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
++            });
++        }
++
+         if (switchCardShadow != null) {
+             switchCardShadow.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                 if (binding || getContext() == null) return;
+@@ -233,7 +264,9 @@ public class SettingsCardsFragment extends Fragment {
+                 CardPreferences.setCardHeightDp(ctx, CardPreferences.DEFAULT_HEIGHT_DP);
+                 CardPreferences.setCardWidthScalePct(ctx, CardPreferences.DEFAULT_WIDTH_SCALE);
+                 CardPreferences.setCardCornerRadiusDp(ctx, 16);
+-                CardPreferences.setCardAlphaPct(ctx, 85);
++                CardPreferences.setCardAlphaPct(ctx, CardPreferences.defaultCardAlphaPct(ctx));
++                CardPreferences.clearTaskbarOpacity(ctx);
++                GlobalBarService.refreshTaskbarOpacity();
+                 CardPreferences.setCardShadow(ctx, true);
+                 for (String id : CardPreferences.ALL_CARD_IDS) {
+                     CardPreferences.setCustomCardWidthDp(ctx, id, 0);
+diff --git a/app/src/main/res/layout/fragment_settings_cards.xml b/app/src/main/res/layout/fragment_settings_cards.xml
+index ae704c9..963d5cb 100644
+--- a/app/src/main/res/layout/fragment_settings_cards.xml
++++ b/app/src/main/res/layout/fragment_settings_cards.xml
+@@ -255,8 +255,48 @@
+                     android:id="@+id/seekbar_card_alpha"
+                     android:layout_width="160dp"
+                     android:layout_height="wrap_content"
+-                    android:max="85"
+-                    android:progress="85"
++                    android:max="95"
++                    android:progress="95"
++                    android:progressTint="@color/dark_tech_accent"
++                    android:thumbTint="@color/dark_tech_accent" />
++            </LinearLayout>
++
++            <LinearLayout
++                android:layout_width="match_parent"
++                android:layout_height="wrap_content"
++                android:orientation="horizontal"
++                android:gravity="center_vertical"
++                android:paddingVertical="10dp">
++
++                <LinearLayout
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:orientation="vertical">
++
++                    <TextView
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:text="Прозрачность нижней панели"
++                        android:textSize="17sp"
++                        android:fontFamily="sans-serif-medium"
++                        android:textColor="@color/dark_tech_text" />
++
++                    <TextView
++                        android:id="@+id/text_taskbar_alpha_value"
++                        android:layout_width="wrap_content"
++                        android:layout_height="wrap_content"
++                        android:text="100%"
++                        android:textSize="13sp"
++                        android:textColor="@color/dark_tech_text_secondary" />
++                </LinearLayout>
++
++                <SeekBar
++                    android:id="@+id/seekbar_taskbar_alpha"
++                    android:layout_width="160dp"
++                    android:layout_height="wrap_content"
++                    android:max="95"
++                    android:progress="95"
+                     android:progressTint="@color/dark_tech_accent"
+                     android:thumbTint="@color/dark_tech_accent" />
+             </LinearLayout>

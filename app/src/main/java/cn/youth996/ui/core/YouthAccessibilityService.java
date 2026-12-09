@@ -86,6 +86,7 @@ public class YouthAccessibilityService extends AccessibilityService {
     public void onServiceConnected() {
         super.onServiceConnected();
         Log.i(TAG, "[Спец. возможности] Служба подключена");
+        cn.youth996.ui.adb.AccessibilityRecovery.markBound(this);
 
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {

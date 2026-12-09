@@ -10,6 +10,7 @@ import android.util.Log;
 
 import androidx.annotation.NonNull;
 
+import cn.youth996.ui.adb.AccessibilityRecovery;
 import cn.youth996.ui.adb.AdbAuthorizationKeeper;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
@@ -94,5 +95,7 @@ public class YouthApp extends Application {
         AdbAuthorizationKeeper.startWatch(this);
         // 进程启动时若记住过 ADB 授权，在后台检查并恢复（不阻塞启动）
         AdbAuthorizationKeeper.restoreAfterBoot(this);
+        // сторож службы спецвозможностей: лечит «запись есть, службы нет» после холодного старта
+        AccessibilityRecovery.start(this);
     }
 }

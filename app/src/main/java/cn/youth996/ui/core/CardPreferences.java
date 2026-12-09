@@ -2,7 +2,10 @@ package cn.youth996.ui.core;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.text.TextUtils;
+
+import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -41,6 +44,11 @@ public final class CardPreferences {
     public static final String KEY_CARD_WIDTH_SCALE = "card_width_scale";
     public static final String KEY_CARD_CORNER_RADIUS = "card_corner_radius";
     public static final String KEY_CARD_ALPHA = "card_alpha";
+    /** Абсолютная непрозрачность карточек, % (100 = полностью непрозрачные) */
+    public static final String KEY_CARD_OPACITY = "card_opacity";
+    /** Абсолютная непрозрачность нижней панели, %; пока не задана — прежний вид */
+    public static final String KEY_TASKBAR_OPACITY = "taskbar_opacity";
+    public static final int MIN_OPACITY_PCT = 5;
     public static final String KEY_CARD_SHADOW = "card_shadow";
 
     // Ключи содержимого карточек
@@ -143,12 +151,60 @@ public final class CardPreferences {
         prefs(ctx).edit().putInt(KEY_CARD_CORNER_RADIUS, clamp(radiusDp, 0, 30)).apply();
     }
 
+    /**
+     * Непрозрачность карточек в процентах. Раньше значение умножалось на прозрачность цвета
+     * темы (в тёмной теме она 40%), поэтому даже «100%» оставалось полупрозрачным. Теперь число
+     * означает реальную непрозрачность; старое значение один раз пересчитывается так, чтобы вид
+     * карточек не изменился.
+     */
     public static int getCardAlphaPct(Context ctx) {
-        return clamp(prefs(ctx).getInt(KEY_CARD_ALPHA, 85), 15, 100);
+        SharedPreferences p = prefs(ctx);
+        if (p.contains(KEY_CARD_OPACITY)) {
+            return clamp(p.getInt(KEY_CARD_OPACITY, 100), MIN_OPACITY_PCT, 100);
+        }
+        int legacy = p.getInt(KEY_CARD_ALPHA, 85);
+        return clamp(Math.round(legacy * themeCardBasePct(ctx) / 100f), MIN_OPACITY_PCT, 100);
     }
 
     public static void setCardAlphaPct(Context ctx, int alphaPct) {
-        prefs(ctx).edit().putInt(KEY_CARD_ALPHA, clamp(alphaPct, 15, 100)).apply();
+        prefs(ctx).edit().putInt(KEY_CARD_OPACITY, clamp(alphaPct, MIN_OPACITY_PCT, 100)).apply();
+    }
+
+    /** Значение «по умолчанию» (прежний вид карточек) */
+    public static int defaultCardAlphaPct(Context ctx) {
+        return clamp(Math.round(85 * themeCardBasePct(ctx) / 100f), MIN_OPACITY_PCT, 100);
+    }
+
+    /** Непрозрачность цвета карточки в текущей теме, % */
+    private static int themeCardBasePct(Context ctx) {
+        int a = Color.alpha(ContextCompat.getColor(ctx, cn.youth996.ui.R.color.card_gradient_center_night));
+        return Math.max(1, Math.round(a * 100f / 255f));
+    }
+
+    /** Непрозрачность нижней панели, %; -1 — пользователь ничего не задавал (прежний вид) */
+    public static int getTaskbarOpacityPct(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p.contains(KEY_TASKBAR_OPACITY)
+                ? clamp(p.getInt(KEY_TASKBAR_OPACITY, 100), MIN_OPACITY_PCT, 100) : -1;
+    }
+
+    public static void setTaskbarOpacityPct(Context ctx, int pct) {
+        prefs(ctx).edit().putInt(KEY_TASKBAR_OPACITY, clamp(pct, MIN_OPACITY_PCT, 100)).apply();
+    }
+
+    public static void clearTaskbarOpacity(Context ctx) {
+        prefs(ctx).edit().remove(KEY_TASKBAR_OPACITY).apply();
+    }
+
+    /** Значение для ползунка: заданное или прежнее (прозрачность цвета панели рабочего стола) */
+    public static int taskbarOpacityPctForSlider(Context ctx) {
+        int v = getTaskbarOpacityPct(ctx);
+        if (v >= 0) {
+            return v;
+        }
+        int a = Color.alpha(ContextCompat.getColor(ctx,
+                cn.youth996.ui.R.color.taskbar_gradient_center_night));
+        return clamp(Math.round(a * 100f / 255f), MIN_OPACITY_PCT, 100);
     }
 
     public static boolean isCardShadow(Context ctx) {

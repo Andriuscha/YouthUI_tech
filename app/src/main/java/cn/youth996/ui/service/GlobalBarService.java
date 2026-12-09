@@ -47,11 +47,15 @@ import cn.youth996.ui.R;
 import cn.youth996.ui.adb.AdbEnhancedClient;
 import cn.youth996.ui.carcontrol.AcCoreBridge;
 import cn.youth996.ui.carcontrol.CarSdkHelper;
+import cn.youth996.ui.core.CardPreferences;
 import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.CastDisplayManager;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
 import cn.youth996.ui.core.YouthAccessibilityService;
+import cn.youth996.ui.telemetry.BydFidCatalog;
+import cn.youth996.ui.telemetry.BydTelemetryManager;
+import cn.youth996.ui.telemetry.BydVehicleSnapshot;
 import cn.youth996.ui.ui.AppDrawerActivity;
 import cn.youth996.ui.view.BatteryView;
 import cn.youth996.ui.view.WindLevelView;
@@ -133,6 +137,7 @@ public class GlobalBarService extends Service {
     private int airDirection = 0;
     private long acCooldownUntil = 0L;
     private ClimatePopup climatePopup;
+    private SeatHeatPopup seatPopup;
 
     private final Runnable statusTicker = new Runnable() {
         @Override
@@ -208,10 +213,41 @@ public class GlobalBarService extends Service {
         return true;
     }
 
+    /** Роль кнопки руля («popup_next» и т. д.) относится к открытому сейчас окну? */
+    public static boolean popupConsumesKey(String role) {
+        final GlobalBarService service = instance;
+        if (service == null || role == null) {
+            return false;
+        }
+        if (service.isClimatePopupShown()) {
+            return service.climatePopup.consumesRole(role);
+        }
+        if (service.seatPopup != null && service.seatPopup.isShown()) {
+            return service.seatPopup.consumesRole(role);
+        }
+        return false;
+    }
+
+    /** Передать кнопку руля открытому окну климата или подогрева сидений. */
+    public static void popupKey(String role) {
+        final GlobalBarService service = instance;
+        if (service == null || role == null) {
+            return;
+        }
+        if (service.isClimatePopupShown()) {
+            service.climatePopup.onKeyRole(role);
+        } else if (service.seatPopup != null && service.seatPopup.isShown()) {
+            service.seatPopup.onKeyRole(role);
+        }
+    }
+
     private void handleCommand(String command) {
         switch (command) {
             case "climate":
                 toggleClimatePopup();
+                break;
+            case "seats":
+                toggleSeatPopup();
                 break;
             case "map":
                 toggleFloatingMap();
@@ -273,6 +309,9 @@ public class GlobalBarService extends Service {
     public void onDestroy() {
         if (climatePopup != null) {
             climatePopup.hide();
+        }
+        if (seatPopup != null) {
+            seatPopup.hide();
         }
         removeStatusBar();
         removeNavBar();
@@ -511,13 +550,36 @@ public class GlobalBarService extends Service {
         imgWindLevel = null;
     }
 
-    /** 绑定与桌面共用的任务栏控件与交互 */
-    private void bindTaskbar(View root) {
+    /** Цвет фона нижней панели поверх приложений с учётом настройки непрозрачности */
+    private int taskbarBackgroundColor() {
         // 悬浮在其他应用上时，用更实的底色保证任务栏清晰可辨
-        int taskbarColor = getResources().getColor(
+        int color = getResources().getColor(
                 isNightMode() ? R.color.taskbar_overlay_night : R.color.taskbar_overlay_light,
                 getTheme());
-        root.setBackgroundColor(taskbarColor);
+        int pct = CardPreferences.getTaskbarOpacityPct(this);
+        if (pct >= 0) {
+            int alpha = Math.max(13, Math.min(255, Math.round(255f * pct / 100f)));
+            color = (color & 0x00FFFFFF) | (alpha << 24);
+        }
+        return color;
+    }
+
+    /** Применить настройку непрозрачности к уже показанной нижней панели */
+    public static void refreshTaskbarOpacity() {
+        final GlobalBarService service = instance;
+        if (service == null) {
+            return;
+        }
+        service.handler.post(() -> {
+            if (service.navBarAdded && service.navBarView != null) {
+                service.navBarView.setBackgroundColor(service.taskbarBackgroundColor());
+            }
+        });
+    }
+
+    /** 绑定与桌面共用的任务栏控件与交互 */
+    private void bindTaskbar(View root) {
+        root.setBackgroundColor(taskbarBackgroundColor());
 
         acTempText = root.findViewById(R.id.ac_temp_text);
         imgAcPower = root.findViewById(R.id.img_ac_power);
@@ -853,9 +915,84 @@ public class GlobalBarService extends Service {
                 public void requestRefresh() {
                     refreshAcState();
                 }
+
+                @Override
+                public void openSeats() {
+                    if (climatePopup != null) {
+                        climatePopup.hide();
+                    }
+                    if (seatPopup == null || !seatPopup.isShown()) {
+                        toggleSeatPopup();
+                    }
+                }
             });
         }
+        if (seatPopup != null) {
+            seatPopup.hide();
+        }
         climatePopup.toggle();
+    }
+
+    private void toggleSeatPopup() {
+        if (seatPopup == null) {
+            seatPopup = new SeatHeatPopup(this, new SeatHeatPopup.Host() {
+                @Override
+                public int overlayType() {
+                    return overlayWindowType();
+                }
+
+                @Override
+                public int level(boolean driver) {
+                    return seatHeatLevel(driver);
+                }
+
+                @Override
+                public void setLevel(boolean driver, int level) {
+                    writeSeatHeat(driver, level);
+                }
+
+                @Override
+                public void openClimate() {
+                    if (seatPopup != null) {
+                        seatPopup.hide();
+                    }
+                    if (!isClimatePopupShown()) {
+                        toggleClimatePopup();
+                    }
+                }
+            });
+        }
+        if (climatePopup != null) {
+            climatePopup.hide();
+        }
+        seatPopup.toggle();
+    }
+
+    /** Уровень обогрева сиденья по телеметрии: 0 — выкл, 1 — слабый, 2 — сильный. */
+    private int seatHeatLevel(boolean driver) {
+        BydVehicleSnapshot s = BydTelemetryManager.get().getSnapshot();
+        Integer raw = driver ? s.seatDriverState : s.seatPassengerState;
+        if (raw != null) {
+            // в настройках машины: 1 — выкл, 2 — слабый, 3 — сильный
+            return raw <= 1 ? 0 : Math.min(raw - 1, 2);
+        }
+        Integer level = driver ? s.seatHeatDriver : s.seatHeatPassenger;
+        return level == null ? 0 : Math.max(0, Math.min(level, 2));
+    }
+
+    private void writeSeatHeat(final boolean driver, final int level) {
+        BydFidCatalog.WriteKey key = driver
+                ? BydFidCatalog.WriteKey.SEAT_HEAT_DRIVER_STATE
+                : BydFidCatalog.WriteKey.SEAT_HEAT_PASSENGER_STATE;
+        final int value = level + 1;
+        BydTelemetryManager.get().writeCommand(this, key, value, (success, status, ret, message) -> {
+            Log.i(TAG, "[Сиденья] " + (driver ? "водитель" : "пассажир") + ": уровень " + level
+                    + " (значение " + value + ") success=" + success + " status=" + status
+                    + " ret=" + ret + " " + message);
+            if (!success) {
+                handler.post(() -> toast("Не удалось изменить подогрев сиденья"));
+            }
+        });
     }
 
     private void toggleTechPanel() {

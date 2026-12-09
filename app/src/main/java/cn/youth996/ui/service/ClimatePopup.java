@@ -7,6 +7,7 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -43,6 +44,8 @@ final class ClimatePopup {
         Bitmap asset(String path);
         /** Запросить свежее состояние климата у службы. */
         void requestRefresh();
+        /** Перейти к окну подогрева сидений. */
+        void openSeats();
     }
 
     private static final String TAG = "ClimatePopup";
@@ -51,6 +54,11 @@ final class ClimatePopup {
     private static final int COLOR_PANEL = 0xF2121A22;
     private static final int COLOR_BTN = 0x33FFFFFF;
     private static final int COLOR_BTN_ON = 0xFF00A0C4;
+    private static final int NONE = Integer.MIN_VALUE;
+    /** Пауза после последнего нажатия перед отправкой команды (склейка быстрых нажатий) */
+    private static final long SEND_DELAY_MS = 300L;
+    /** Сколько показывать выбранное значение, пока машина не подтвердила его */
+    private static final long HOLD_MS = 3_500L;
 
     private final Context context;
     private final Host host;
@@ -66,6 +74,25 @@ final class ClimatePopup {
     private ImageView dirIcon;
     private int shownDirection = -1;
     private boolean shown;
+    private int optTemp = NONE;
+    private long optTempUntil;
+    private int optWind = NONE;
+    private long optWindUntil;
+
+    private final Runnable flushTemp = this::sendTemp;
+    private final Runnable flushWind = this::sendWind;
+
+    private void sendTemp() {
+        if (optTemp != NONE) {
+            host.send("temp", optTemp);
+        }
+    }
+
+    private void sendWind() {
+        if (optWind != NONE) {
+            host.send("wind", optWind);
+        }
+    }
 
     private final Runnable hideRunnable = this::hide;
     private final Runnable refreshTicker = new Runnable() {
@@ -132,6 +159,10 @@ final class ClimatePopup {
     void hide() {
         handler.removeCallbacks(hideRunnable);
         handler.removeCallbacks(refreshTicker);
+        handler.removeCallbacks(flushTemp);
+        handler.removeCallbacks(flushWind);
+        optTemp = NONE;
+        optWind = NONE;
         if (!shown) {
             return;
         }
@@ -149,13 +180,13 @@ final class ClimatePopup {
             return;
         }
         boolean on = host.isAcOn();
-        tempText.setText(on ? host.temp() + "°" : "--");
+        tempText.setText(on ? shownTemp() + "°" : "--");
         tempText.setTextColor(on ? Color.WHITE : 0x88FFFFFF);
         powerBtn.setText(on ? "Вкл" : "Выкл");
         setOn(powerBtn, on);
         setOn(frontBtn, host.frontDefrost());
         setOn(rearBtn, host.rearDefrost());
-        windText.setText("Обдув: " + host.wind());
+        windText.setText("Обдув: " + shownWind());
         int dir = host.direction();
         if (dir != shownDirection) {
             Bitmap bmp = host.asset(String.format(Locale.US,
@@ -252,6 +283,51 @@ final class ClimatePopup {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(56));
         dirLp.topMargin = dp(8);
         root.addView(dirRow, dirLp);
+
+        // переход к подогреву сидений
+        TextView seats = button("Подогрев сидений  ›", 16, host::openSeats, true);
+        LinearLayout.LayoutParams seatsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        seatsLp.topMargin = dp(8);
+        root.addView(seats, seatsLp);
+    }
+
+    // ==================== кнопки руля ====================
+
+    /** Кнопки трека меняют скорость обдува, колесо громкости — температуру. */
+    boolean consumesRole(String role) {
+        return "popup_next".equals(role) || "popup_prev".equals(role)
+                || "popup_up".equals(role) || "popup_down".equals(role);
+    }
+
+    void onKeyRole(String role) {
+        touch();
+        if ("popup_next".equals(role)) {
+            changeWind(1);
+        } else if ("popup_prev".equals(role)) {
+            changeWind(-1);
+        } else if ("popup_up".equals(role)) {
+            changeTemp(1);
+        } else if ("popup_down".equals(role)) {
+            changeTemp(-1);
+        }
+    }
+
+    /** Температура с учётом только что выбранного, но ещё не подтверждённого значения. */
+    private int shownTemp() {
+        if (optTemp != NONE && SystemClock.uptimeMillis() < optTempUntil) {
+            return optTemp;
+        }
+        optTemp = NONE;
+        return host.temp();
+    }
+
+    private int shownWind() {
+        if (optWind != NONE && SystemClock.uptimeMillis() < optWindUntil) {
+            return optWind;
+        }
+        optWind = NONE;
+        return host.wind();
     }
 
     private void changeTemp(int delta) {
@@ -259,24 +335,33 @@ final class ClimatePopup {
             host.toast("Сначала включите климат");
             return;
         }
-        int next = host.temp() + delta;
+        int next = shownTemp() + delta;
         if (next < host.minTemp()) {
             host.toast("Достигнута минимальная температура");
         } else if (next > host.maxTemp()) {
             host.toast("Достигнута максимальная температура");
         } else {
-            host.send("temp", next);
+            // показываем сразу, а команду шлём после короткой паузы: быстрые нажатия склеиваются
+            optTemp = next;
+            optTempUntil = SystemClock.uptimeMillis() + HOLD_MS;
+            refresh();
+            handler.removeCallbacks(flushTemp);
+            handler.postDelayed(flushTemp, SEND_DELAY_MS);
         }
     }
 
     private void changeWind(int delta) {
-        int next = host.wind() + delta;
+        int next = shownWind() + delta;
         if (next < 0) {
             host.toast("Обдув уже выключен");
         } else if (next > 7) {
             host.toast("Достигнута максимальная скорость обдува");
         } else {
-            host.send("wind", next);
+            optWind = next;
+            optWindUntil = SystemClock.uptimeMillis() + HOLD_MS;
+            refresh();
+            handler.removeCallbacks(flushWind);
+            handler.postDelayed(flushWind, SEND_DELAY_MS);
         }
     }
 
