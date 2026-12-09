@@ -1,0 +1,20 @@
+--- a/build_accore.ps1
++++ b/build_accore.ps1
+@@ -103,12 +103,15 @@
+ 
+ # ---- 1) BYD firmware stubs (compile-time only, NOT packed into the dex)
+ Write-Host "Compiling BYD stubs..."
+-& $javac -source 8 -target 8 -Xlint:-options -nowarn -encoding UTF-8 -bootclasspath $androidJar -d $stubOut ("@" + $stubArgs)
++# --release 8 gives javac the real Java 8 library (lambdas need it; android.jar alone lacks it),
++# android.jar is used only for the android.* classes.
++& $javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -classpath $androidJar -d $stubOut ("@" + $stubArgs)
+ if ($LASTEXITCODE -ne 0) { Fail "javac failed on tools\bydstub." }
+ 
+ # ---- 2) the daemon itself
+ Write-Host "Compiling accore..."
+-& $javac -source 8 -target 8 -Xlint:-options -nowarn -encoding UTF-8 -bootclasspath $androidJar -classpath $stubOut -d $coreOut ("@" + $coreArgs)
++$cp = $androidJar + [System.IO.Path]::PathSeparator + $stubOut
++& $javac --release 8 -Xlint:-options -nowarn -encoding UTF-8 -classpath $cp -d $coreOut ("@" + $coreArgs)
+ if ($LASTEXITCODE -ne 0) { Fail "javac failed on tools\accore." }
+ 
+ # ---- 3) class files -> dex (only our classes, not the stubs)

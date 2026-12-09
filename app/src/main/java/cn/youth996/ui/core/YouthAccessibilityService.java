@@ -35,6 +35,8 @@ public class YouthAccessibilityService extends AccessibilityService {
     // 状态标记
     private boolean isAmapInPipMode = false;
     private boolean isAmapFullscreen = false;
+    private String lastLoggedPackage = "";
+    private String lastLoggedClass = "";
     
     public static YouthAccessibilityService getInstance() {
         return instance;
@@ -102,7 +104,8 @@ public class YouthAccessibilityService extends AccessibilityService {
             info.flags = AccessibilityServiceInfo.DEFAULT |
                     AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS |
                     AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS |
-                    AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE;
+                    AccessibilityServiceInfo.FLAG_REQUEST_TOUCH_EXPLORATION_MODE |
+                    AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
             info.notificationTimeout = 100;
 
             setServiceInfo(info);
@@ -126,20 +129,10 @@ public class YouthAccessibilityService extends AccessibilityService {
             case AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED:
                 handleWindowStateChanged(event);
                 break;
-            case AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED:
-                handleWindowContentChanged(event);
-                break;
-            case AccessibilityEvent.TYPE_VIEW_CLICKED:
-                handleViewClicked(event);
-                break;
-            case AccessibilityEvent.TYPE_VIEW_LONG_CLICKED:
-                handleViewLongClicked(event);
-                break;
-            case AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED:
-                handleViewTextChanged(event);
-                break;
+            // Остальные события только доходят до службы (это держит кэш узлов актуальным),
+            // но обработки не требуют: раньше на каждое из них шёл запрос getSource() к
+            // чужому приложению и строка в лог — из-за этого главный поток подвисал до 475 мс.
             default:
-                Log.v(TAG, "[Спец. возможности] Другое событие: " + eventTypeName);
                 break;
         }
     }
@@ -152,12 +145,23 @@ public class YouthAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onKeyEvent(KeyEvent event) {
-        if (event != null) {
-            Log.v(TAG, "[Спец. возможности] Клавиша: keyCode=" + event.getKeyCode() +
-                      ", action=" + event.getAction() +
-                      ", eventTime=" + event.getEventTime());
+        if (event == null) {
+            return false;
         }
-        return false;
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            // По этим строкам видно, какие кнопки руля вообще доходят до приложения
+            Log.i(TAG, "[Клавиша] code=" + event.getKeyCode()
+                    + " (" + KeyEvent.keyCodeToString(event.getKeyCode()) + ")"
+                    + " scan=" + event.getScanCode()
+                    + " device=" + event.getDeviceId()
+                    + " source=0x" + Integer.toHexString(event.getSource()));
+        }
+        try {
+            return SteeringKeyManager.onKey(this, event);
+        } catch (Exception e) {
+            Log.e(TAG, "Ошибка обработки клавиши: " + e);
+            return false;
+        }
     }
 
     private String getEventTypeName(int eventType) {
@@ -177,21 +181,20 @@ public class YouthAccessibilityService extends AccessibilityService {
         String packageName = event.getPackageName() != null ?
                             event.getPackageName().toString() : "null";
 
-        Log.i(TAG, "┌──────────────────────────────────────────────────────────────");
-        Log.i(TAG, "│ [Смена состояния окна]");
-        Log.i(TAG, "│   Пакет: " + packageName);
-        Log.i(TAG, "│   Класс: " + className);
-        Log.i(TAG, "└──────────────────────────────────────────────────────────────");
-        
+        // Одна строка и только при реальной смене окна (раньше — 4 строки на каждое событие)
+        if (!packageName.equals(lastLoggedPackage) || !className.equals(lastLoggedClass)) {
+            lastLoggedPackage = packageName;
+            lastLoggedClass = className;
+            Log.d(TAG, "[Смена окна] " + packageName + " / " + className);
+        }
+
         // 检测高德地图画中画状态
         detectAmapPipMode(packageName, className);
         
         // 触发应用切换监听器回调
         if (appChangeListener != null) {
-            Log.d(TAG, "[Спец. возможности] Вызов слушателя смены приложения");
             try {
                 appChangeListener.onAppChanged(packageName, className);
-                Log.d(TAG, "[Спец. возможности] Слушатель смены приложения выполнен");
             } catch (Exception e) {
                 Log.e(TAG, "[Спец. возможности] Ошибка слушателя смены приложения: " + e.getMessage());
             }
@@ -260,67 +263,6 @@ public class YouthAccessibilityService extends AccessibilityService {
             }
         }
     }
-
-    private void handleWindowContentChanged(AccessibilityEvent event) {
-        String packageName = event.getPackageName() != null ?
-                            event.getPackageName().toString() : "null";
-        AccessibilityNodeInfo source = event.getSource();
-        if (source != null) {
-            source.recycle();
-        } else {
-            Log.v(TAG, "[Изменение содержимого] Пакет: " + packageName + ", нет корневого узла");
-        }
-    }
-
-    private void handleViewClicked(AccessibilityEvent event) {
-        AccessibilityNodeInfo source = event.getSource();
-        if (source != null) {
-            CharSequence text = source.getText();
-            CharSequence contentDesc = source.getContentDescription();
-            String nodeInfo = "text=[" + (text != null ? text.toString() : "null") + "], " +
-                            "desc=[" + (contentDesc != null ? contentDesc.toString() : "null") + "]";
-
-            Log.d(TAG, "[Клик по элементу] " + nodeInfo);
-
-            if (contentDesc != null && contentDesc.toString().contains("空调")) {
-                Log.d(TAG, "[Клик по элементу] Нажата кнопка климата: " + contentDesc);
-            }
-
-            source.recycle();
-        }
-    }
-
-    private void handleViewLongClicked(AccessibilityEvent event) {
-        AccessibilityNodeInfo source = event.getSource();
-        if (source != null) {
-            CharSequence text = source.getText();
-            CharSequence contentDesc = source.getContentDescription();
-            String nodeInfo = "text=[" + (text != null ? text.toString() : "null") + "], " +
-                            "desc=[" + (contentDesc != null ? contentDesc.toString() : "null") + "]";
-
-            Log.d(TAG, "[Долгое нажатие] " + nodeInfo);
-            source.recycle();
-        }
-    }
-
-    private void handleViewTextChanged(AccessibilityEvent event) {
-        CharSequence beforeText = event.getBeforeText();
-        List<CharSequence> textList = event.getText();
-        
-        StringBuilder textBuilder = new StringBuilder();
-        if (textList != null && !textList.isEmpty()) {
-            for (int i = 0; i < textList.size(); i++) {
-                if (i > 0) textBuilder.append(", ");
-                textBuilder.append(textList.get(i));
-            }
-        }
-        
-        String changeInfo = "before=[" + (beforeText != null ? beforeText.toString() : "null") + "], " +
-                         "after=[" + textBuilder.toString() + "]";
-
-        Log.v(TAG, "[Изменение текста] " + changeInfo);
-    }
-
 
     public void removeOnAppChangeListener() {
         Log.i(TAG, "[Спец. возможности] Удаление слушателя смены приложения");

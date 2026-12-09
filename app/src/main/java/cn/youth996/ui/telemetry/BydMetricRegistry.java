@@ -439,7 +439,9 @@ public final class BydMetricRegistry {
         return val(t + " °C", tone);
     }
 
-    private static int normalizeSeatSetting(int settingVal) {
+    // Integer, а не int: иначе тернарный оператор `cond ? normalizeSeatSetting(x) : seatField`
+    // распаковывает null второй ветки и роняет приложение (NPE), пока данных по сиденью ещё нет
+    private static Integer normalizeSeatSetting(int settingVal) {
         if (settingVal <= 1) return 0;
         return settingVal - 1;
     }

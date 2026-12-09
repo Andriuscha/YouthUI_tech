@@ -1,0 +1,19 @@
+--- a/build_accore.ps1
++++ b/build_accore.ps1
+@@ -118,7 +118,15 @@
+ Write-Host "Converting to dex..."
+ $classes = Get-ChildItem $coreOut -Recurse -Filter *.class | ForEach-Object { $_.FullName }
+ if (-not $classes) { Fail "No class files were produced." }
+-& $d8 --release --min-api 24 --lib $androidJar --classpath $stubOut --output $dexOut $classes
++# d8.bat is limited by cmd.exe to 8191 characters per command line, and there are many class
++# files, so run d8 through java directly (limit ~32000); fall back to d8.bat if that is not possible.
++$d8jar = Join-Path (Split-Path $d8 -Parent) 'lib\d8.jar'
++$java = Join-Path (Split-Path $javac -Parent) 'java.exe'
++if ((Test-Path $d8jar) -and (Test-Path $java)) {
++    & $java -Xmx1024M -Xss1m -cp $d8jar com.android.tools.r8.D8 --release --min-api 24 --lib $androidJar --classpath $stubOut --output $dexOut $classes
++} else {
++    & $d8 --release --min-api 24 --lib $androidJar --classpath $stubOut --output $dexOut $classes
++}
+ if ($LASTEXITCODE -ne 0) { Fail "d8 failed." }
+ 
+ $dex = Join-Path $dexOut 'classes.dex'

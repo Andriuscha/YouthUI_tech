@@ -34,16 +34,16 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:gravity="center_horizontal"
-        android:layout_gravity="start|center_vertical"
-        android:layout_marginStart="96dp"
-        android:layout_marginBottom="40dp">
+        android:layout_gravity="start|top"
+        android:layout_marginStart="32dp"
+        android:layout_marginTop="36dp">
 
         <TextView
             android:id="@+id/text_widget_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="00:00"
-            android:textSize="132sp"
+            android:textSize="72sp"
             android:textColor="#FFFFFFFF"
             android:fontFamily="sans-serif-light"
             android:includeFontPadding="false"
@@ -57,84 +57,85 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="1 января, понедельник"
-            android:textSize="24sp"
+            android:textSize="16sp"
             android:textColor="#E6FFFFFF"
             android:fontFamily="sans-serif-light"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="2dp"
             android:shadowColor="#66000000"
             android:shadowDx="0"
             android:shadowDy="2"
             android:shadowRadius="10" />
 
-    </LinearLayout>
-
-    <!-- 桌面水平居中的天气组件：图标 + 城市/天气温度两行（固定居中，不受音乐卡片影响） -->
-    <LinearLayout
-        android:id="@+id/layout_weather_widget"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:layout_gravity="center"
-        android:layout_marginBottom="40dp">
-
-        <ImageView
-            android:id="@+id/img_weather_icon"
-            android:layout_width="64dp"
-            android:layout_height="64dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_weather_sunny" />
-
+        <!-- 天气组件：位于时间组件内、日期下方（图标 + 城市/天气温度两行） -->
         <LinearLayout
+            android:id="@+id/layout_weather_widget"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:layout_marginStart="12dp">
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp">
 
-            <TextView
-                android:id="@+id/text_weather_city"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Поиск..."
-                android:textSize="20sp"
-                android:textColor="#E6FFFFFF"
-                android:shadowColor="#66000000"
-                android:shadowDx="0"
-                android:shadowDy="1"
-                android:shadowRadius="6" />
+            <ImageView
+                android:id="@+id/img_weather_icon"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_weather_sunny" />
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:layout_marginTop="4dp">
+                android:orientation="vertical"
+                android:layout_marginStart="8dp">
 
                 <TextView
-                    android:id="@+id/text_weather_desc"
+                    android:id="@+id/text_weather_city"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Погода --"
-                    android:textSize="20sp"
+                    android:text="Поиск..."
+                    android:drawablePadding="4dp"
+                    android:textSize="15sp"
                     android:textColor="#E6FFFFFF"
                     android:shadowColor="#66000000"
                     android:shadowDx="0"
                     android:shadowDy="1"
                     android:shadowRadius="6" />
 
-                <TextView
-                    android:id="@+id/text_weather_temp"
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:text="--°C"
-                    android:textSize="20sp"
-                    android:textColor="#E6FFFFFF"
-                    android:shadowColor="#66000000"
-                    android:shadowDx="0"
-                    android:shadowDy="1"
-                    android:shadowRadius="6" />
+                    android:orientation="horizontal"
+                    android:layout_marginTop="4dp">
+
+                    <TextView
+                        android:id="@+id/text_weather_desc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Погода --"
+                        android:textSize="15sp"
+                        android:textColor="#E6FFFFFF"
+                        android:shadowColor="#66000000"
+                        android:shadowDx="0"
+                        android:shadowDy="1"
+                        android:shadowRadius="6" />
+
+                    <TextView
+                        android:id="@+id/text_weather_temp"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:text="--°C"
+                        android:textSize="15sp"
+                        android:textColor="#E6FFFFFF"
+                        android:shadowColor="#66000000"
+                        android:shadowDx="0"
+                        android:shadowDy="1"
+                        android:shadowRadius="6" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
+
     </LinearLayout>
 
     <!-- 右侧：音乐播放卡片（已从 center_area LinearLayout 移到 desktop_container overlay，

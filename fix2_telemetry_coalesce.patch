@@ -1,0 +1,148 @@
+--- a/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
++++ b/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
+@@ -3,6 +3,7 @@
+ import android.content.Context;
+ import android.os.Handler;
+ import android.os.Looper;
++import android.os.SystemClock;
+ import android.util.Log;
+ 
+ import java.io.BufferedReader;
+@@ -680,19 +681,53 @@
+         return all;
+     }
+ 
++    // Склейка обновлений: данные приходят пачками, а перерисовка карточек тяжёлая.
++    // В UI уходит только самый свежий снимок, не чаще раза в LISTENER_MIN_INTERVAL_MS.
++    private static final long LISTENER_MIN_INTERVAL_MS = 250L;
++    private final Object deliverLock = new Object();
++    private BydVehicleSnapshot pendingCopy;
++    private String pendingField;
++    private boolean deliveryScheduled;
++    private long lastDeliveredAt;
++
+     private void notifyListeners(BydVehicleSnapshot copy, String changedField) {
+         if (listeners.isEmpty()) {
+             return;
+         }
+-        mainHandler.post(() -> {
+-            for (TelemetryListener l : listeners) {
+-                try {
+-                    l.onTelemetryUpdated(copy, changedField);
+-                } catch (Throwable t) {
+-                    Log.w(TAG, "Ошибка в слушателе телеметрии: " + t.getMessage());
+-                }
++        long delay;
++        synchronized (deliverLock) {
++            pendingCopy = copy;
++            pendingField = changedField;
++            if (deliveryScheduled) {
++                return;
++            }
++            deliveryScheduled = true;
++            delay = Math.max(0L, lastDeliveredAt + LISTENER_MIN_INTERVAL_MS - SystemClock.uptimeMillis());
++        }
++        mainHandler.postDelayed(this::deliverPending, delay);
++    }
++
++    private void deliverPending() {
++        BydVehicleSnapshot copy;
++        String changedField;
++        synchronized (deliverLock) {
++            copy = pendingCopy;
++            changedField = pendingField;
++            pendingCopy = null;
++            pendingField = null;
++            deliveryScheduled = false;
++            lastDeliveredAt = SystemClock.uptimeMillis();
++        }
++        if (copy == null) {
++            return;
++        }
++        for (TelemetryListener l : listeners) {
++            try {
++                l.onTelemetryUpdated(copy, changedField);
++            } catch (Throwable t) {
++                Log.w(TAG, "Ошибка в слушателе телеметрии: " + t.getMessage());
+             }
+-        });
++        }
+     }
+ 
+     private static void closeQuietly(Socket socket) {
+--- a/app/src/main/java/cn/youth996/ui/manager/CardManager.java
++++ b/app/src/main/java/cn/youth996/ui/manager/CardManager.java
+@@ -21,6 +21,7 @@
+ import android.widget.HorizontalScrollView;
+ import android.widget.ImageView;
+ import android.widget.LinearLayout;
++import android.text.TextUtils;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
+@@ -527,10 +528,23 @@
+         if (labelView == null || valView == null || metricId == null || metricId.isEmpty()) return;
+         BydMetricRegistry.MetricDef def = BydMetricRegistry.find(metricId);
+         if (def == null) return;
+-        labelView.setText(def.shortLabel);
++        setTextIfChanged(labelView, def.shortLabel);
+         BydMetricRegistry.FormattedValue fv = def.format(s);
+-        valView.setText(fv.text);
+-        valView.setTextColor(colorForTone(fv.tone));
++        setTextIfChanged(valView, fv.text);
++        setColorIfChanged(valView, colorForTone(fv.tone));
++    }
++
++    // Не трогаем TextView, если значение не изменилось: setText всегда запускает перерисовку.
++    private static void setTextIfChanged(TextView tv, CharSequence text) {
++        if (!TextUtils.equals(tv.getText(), text)) {
++            tv.setText(text);
++        }
++    }
++
++    private static void setColorIfChanged(TextView tv, int color) {
++        if (tv.getCurrentTextColor() != color) {
++            tv.setTextColor(color);
++        }
+     }
+ 
+     public int colorForTone(int tone) {
+@@ -828,11 +842,11 @@
+ 
+     private void updateTirePressureColor(TextView textView, float pressureBar) {
+         if (pressureBar < 2.0f) {
+-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_error));
++            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_error));
+         } else if (pressureBar > 2.7f) {
+-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_warning));
++            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_warning));
+         } else {
+-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_accent));
++            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_accent));
+         }
+     }
+ 
+@@ -1055,11 +1069,11 @@
+             if (tvP != null) {
+                 float kpa = lastKnownTireKpa[i];
+                 if (kpa < 0) {
+-                    tvP.setText("--");
+-                    tvP.setTextColor(ContextCompat.getColor(activity, R.color.dark_tech_text_secondary));
++                    setTextIfChanged(tvP, "--");
++                    setColorIfChanged(tvP, ContextCompat.getColor(activity, R.color.dark_tech_text_secondary));
+                 } else {
+                     float bar = kpa / 100f;
+-                    tvP.setText(useKpa
++                    setTextIfChanged(tvP, useKpa
+                             ? String.valueOf(Math.round(kpa))
+                             : String.format(Locale.US, "%.1f", bar));
+                     updateTirePressureColor(tvP, bar);
+@@ -1068,7 +1082,7 @@
+             TextView tvT = tirePressureCard.findViewById(tempIds[i]);
+             if (tvT != null) {
+                 Integer temp = temps[i];
+-                tvT.setText(temp != null ? (temp + "°C") : "--°C");
++                setTextIfChanged(tvT, temp != null ? (temp + "°C") : "--°C");
+             }
+         }
+     }

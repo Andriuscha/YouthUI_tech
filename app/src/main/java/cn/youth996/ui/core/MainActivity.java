@@ -486,6 +486,10 @@ public class MainActivity extends AppCompatActivity {
         if (widget == null) {
             return;
         }
+        // Погода теперь внутри блока времени (под датой) — позицию задаёт XML
+        if (!(widget.getLayoutParams() instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
         FrameLayout.LayoutParams params =
                 (FrameLayout.LayoutParams) widget.getLayoutParams();
         params.gravity = Gravity.CENTER;
@@ -527,7 +531,7 @@ public class MainActivity extends AppCompatActivity {
             FrameLayout.LayoutParams params =
                     (FrameLayout.LayoutParams) timeWidget.getLayoutParams();
             float density = getResources().getDisplayMetrics().density;
-            int margin = Math.round(96 * density);
+            int margin = Math.round(32 * density);
             int marginEnd = margin;
             // 放在右侧时避开右侧音乐卡片，卡片隐藏/画中画时直接贴右
             View musicCard = findViewById(R.id.music_player_card);
@@ -538,7 +542,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 marginEnd = cardWidth + Math.round(40 * density);
             }
-            params.gravity = (timeRight ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+            params.gravity = (timeRight ? Gravity.END : Gravity.START) | Gravity.TOP;
             params.setMarginStart(timeRight ? 0 : margin);
             params.setMarginEnd(timeRight ? marginEnd : 0);
             timeWidget.setLayoutParams(params);
@@ -2350,6 +2354,8 @@ public class MainActivity extends AppCompatActivity {
         }
         if (textWeatherCity != null) {
             textWeatherCity.setText(info.city);
+            textWeatherCity.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    WeatherManager.geoSourceIcon(info.geoSource), 0, 0, 0);
         }
         textWeatherDesc.setText(info.text);
         textWeatherTemp.setText(info.temp + "°C");

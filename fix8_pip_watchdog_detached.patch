@@ -1,0 +1,17 @@
+--- a/app/src/main/java/cn/youth996/ui/core/PipDisplayManager.java
++++ b/app/src/main/java/cn/youth996/ui/core/PipDisplayManager.java
+@@ -737,9 +737,13 @@
+         if (session.displayId < 0) {
+             return;
+         }
++        // Сторож (цикл на ~12 с) запускаем отдельным процессом: иначе adb-сессия висит до его
++        // конца, а ответ приходит только по таймауту (10 с). setsid + & — как у службы касаний.
++        String watchdog = buildWatchdogCommand(session.packageName, session.displayId);
+         String command = "am start --display " + session.displayId
+                 + " -n " + session.component + " > /dev/null 2>&1"
+-                + "; " + buildWatchdogCommand(session.packageName, session.displayId);
++                + "; setsid sh -c '" + watchdog.replace("'", "'\\''") + "'"
++                + " > /dev/null 2>&1 < /dev/null & echo PIP_WATCH_STARTED";
+         Log.i(TAG, "Запуск приложения на виртуальном экране: " + session.component + " -> display " + session.displayId);
+         runShell(command, error -> toast("Ошибка запуска PiP: проверьте, включён ли локальный ADB"));
+     }

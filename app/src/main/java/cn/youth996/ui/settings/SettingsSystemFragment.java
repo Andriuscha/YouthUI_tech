@@ -45,6 +45,7 @@ import cn.youth996.ui.core.CardConfigDialogs;
 import cn.youth996.ui.core.DesktopCardSettings;
 import cn.youth996.ui.core.FloatingWindowManager;
 import cn.youth996.ui.core.MainActivity;
+import cn.youth996.ui.core.SteeringKeyDialog;
 import cn.youth996.ui.core.TechPanelPreferences;
 import cn.youth996.ui.core.TechPanelWindowManager;
 import cn.youth996.ui.core.YouthAccessibilityService;
@@ -135,6 +136,11 @@ public class SettingsSystemFragment extends Fragment {
             loadSettings();
         }
         setupListeners();
+
+        View steeringRow = view.findViewById(R.id.layout_steering_keys);
+        if (steeringRow != null) {
+            steeringRow.setOnClickListener(v -> SteeringKeyDialog.show(requireActivity()));
+        }
     }
 
     private void initViews(View view) {

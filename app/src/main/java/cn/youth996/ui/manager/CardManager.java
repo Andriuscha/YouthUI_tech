@@ -21,6 +21,7 @@ import android.widget.GridLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.text.TextUtils;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -527,10 +528,23 @@ public class CardManager {
         if (labelView == null || valView == null || metricId == null || metricId.isEmpty()) return;
         BydMetricRegistry.MetricDef def = BydMetricRegistry.find(metricId);
         if (def == null) return;
-        labelView.setText(def.shortLabel);
+        setTextIfChanged(labelView, def.shortLabel);
         BydMetricRegistry.FormattedValue fv = def.format(s);
-        valView.setText(fv.text);
-        valView.setTextColor(colorForTone(fv.tone));
+        setTextIfChanged(valView, fv.text);
+        setColorIfChanged(valView, colorForTone(fv.tone));
+    }
+
+    // Не трогаем TextView, если значение не изменилось: setText всегда запускает перерисовку.
+    private static void setTextIfChanged(TextView tv, CharSequence text) {
+        if (!TextUtils.equals(tv.getText(), text)) {
+            tv.setText(text);
+        }
+    }
+
+    private static void setColorIfChanged(TextView tv, int color) {
+        if (tv.getCurrentTextColor() != color) {
+            tv.setTextColor(color);
+        }
     }
 
     public int colorForTone(int tone) {
@@ -828,11 +842,11 @@ public class CardManager {
 
     private void updateTirePressureColor(TextView textView, float pressureBar) {
         if (pressureBar < 2.0f) {
-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_error));
+            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_error));
         } else if (pressureBar > 2.7f) {
-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_warning));
+            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_warning));
         } else {
-            textView.setTextColor(ContextCompat.getColor(activity, R.color.card_accent));
+            setColorIfChanged(textView, ContextCompat.getColor(activity, R.color.card_accent));
         }
     }
 
@@ -1055,11 +1069,11 @@ public class CardManager {
             if (tvP != null) {
                 float kpa = lastKnownTireKpa[i];
                 if (kpa < 0) {
-                    tvP.setText("--");
-                    tvP.setTextColor(ContextCompat.getColor(activity, R.color.dark_tech_text_secondary));
+                    setTextIfChanged(tvP, "--");
+                    setColorIfChanged(tvP, ContextCompat.getColor(activity, R.color.dark_tech_text_secondary));
                 } else {
                     float bar = kpa / 100f;
-                    tvP.setText(useKpa
+                    setTextIfChanged(tvP, useKpa
                             ? String.valueOf(Math.round(kpa))
                             : String.format(Locale.US, "%.1f", bar));
                     updateTirePressureColor(tvP, bar);
@@ -1068,7 +1082,7 @@ public class CardManager {
             TextView tvT = tirePressureCard.findViewById(tempIds[i]);
             if (tvT != null) {
                 Integer temp = temps[i];
-                tvT.setText(temp != null ? (temp + "°C") : "--°C");
+                setTextIfChanged(tvT, temp != null ? (temp + "°C") : "--°C");
             }
         }
     }

@@ -3,6 +3,7 @@ package cn.youth996.ui.telemetry;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -39,6 +40,9 @@ public final class BydTelemetryManager {
 
     private static final long SLOW_POLL_INTERVAL_MS = 10_000L;
     private static final long FALLBACK_POLL_INTERVAL_MS = 3_000L;
+    /** Если push-поле не обновлялось дольше этого времени — подстраховываем обычным опросом */
+    private static final long PUSH_STALE_MS = 4_000L;
+    private long lastStaleLogMs;
     private static final long PUSH_RECONNECT_INITIAL_MS = 2_000L;
     private static final long PUSH_RECONNECT_MAX_MS = 15_000L;
 
@@ -71,6 +75,7 @@ public final class BydTelemetryManager {
     private volatile Map<Integer, String> pushSubOutcomes = Collections.emptyMap();
     private volatile boolean catalogLoaded;
     private volatile boolean hybridDetected;
+    private volatile int pushSessionId;
     private volatile boolean hybridChecked;
 
     private Thread pushThread;
@@ -272,12 +277,32 @@ public final class BydTelemetryManager {
 
                 int okCount = 0;
                 for (String o : outcomes.values()) {
-                    if ("OK".equals(o) || "SENT".equals(o)) {
+                    if (o.startsWith("OK") || o.startsWith("SENT")) {
                         okCount++;
                     }
                 }
-                Log.i(TAG, "Push-подписка активна: ok=" + okCount + "/" + outcomes.size()
-                        + " (catalogMoved=" + resolvedTable.catalogMovedCount + ")");
+                String subSummary = "Push-подписка активна: ok=" + okCount + "/" + outcomes.size()
+                        + " (catalogMoved=" + resolvedTable.catalogMovedCount + ")";
+                if (okCount < outcomes.size()) {
+                    // Покажем, чем именно подписка отклонена (разные статусы, до 8 штук)
+                    Map<String, Integer> byStatus = new LinkedHashMap<>();
+                    for (String o : outcomes.values()) {
+                        if (!(o.startsWith("OK") || o.startsWith("SENT"))) {
+                            byStatus.merge(o, 1, Integer::sum);
+                        }
+                    }
+                    StringBuilder st = new StringBuilder();
+                    int shown = 0;
+                    for (Map.Entry<String, Integer> e : byStatus.entrySet()) {
+                        if (shown++ >= 8) break;
+                        st.append(" [").append(e.getKey()).append(" x").append(e.getValue()).append(']');
+                    }
+                    Log.w(TAG, subSummary + ", отклонено:" + st);
+                } else {
+                    Log.i(TAG, subSummary);
+                }
+
+                schedulePushStatusReport(ctx, ++pushSessionId);
 
                 String line;
                 while (running && (line = reader.readLine()) != null) {
@@ -302,6 +327,81 @@ public final class BydTelemetryManager {
                 backoffMs = Math.min(backoffMs * 2L, PUSH_RECONNECT_MAX_MS);
             }
         }
+    }
+
+    /**
+     * Диагностика push: через 30 и 120 секунд после подписки спрашиваем у службы на машине
+     * её собственную статистику и пишем сводку в лог (уровень WARN, чтобы не потерялась).
+     * Видно, получает ли сама служба события от прошивки, и по каким параметрам нет ни одного.
+     */
+    private void schedulePushStatusReport(final Context ctx, final int session) {
+        Thread t = new Thread(() -> {
+            long[] delays = {30_000L, 90_000L};
+            for (long d : delays) {
+                sleepQuietly(d);
+                if (!running || !pushStreamAlive || session != pushSessionId) {
+                    return;
+                }
+                logPushStatus(ctx);
+            }
+        }, "byd-push-report");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void logPushStatus(Context ctx) {
+        List<String> lines = AcCoreBridge.get().sendMultiLineCommandSync(
+                ctx, "PUSH_STATUS", "PUSH_STATUS_END");
+        if (lines == null || lines.isEmpty()) {
+            Log.w(TAG, "PUSH_STATUS: нет ответа от службы");
+            return;
+        }
+        String header = "";
+        int rows = 0;
+        int withEvents = 0;
+        Map<String, Integer> byOutcome = new LinkedHashMap<>();
+        StringBuilder silent = new StringBuilder();
+        StringBuilder active = new StringBuilder();
+        int silentShown = 0;
+        int activeShown = 0;
+        for (String line : lines) {
+            if (line.startsWith("PUSH_STATUS_BEGIN")) {
+                header = line;
+                continue;
+            }
+            if (!line.startsWith("ROW ")) {
+                continue;
+            }
+            // ROW fid dev исход(может содержать пробелы) events lastInt lastDouble lastTs
+            String[] p = line.split("\\s+");
+            int n = p.length;
+            if (n < 8) {
+                continue;
+            }
+            int events;
+            try {
+                events = Integer.parseInt(p[n - 4]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            StringBuilder outcome = new StringBuilder();
+            for (int i = 3; i < n - 4; i++) {
+                outcome.append(i > 3 ? " " : "").append(p[i]);
+            }
+            rows++;
+            byOutcome.merge(outcome.toString(), 1, Integer::sum);
+            if (events > 0) {
+                withEvents++;
+                if (activeShown++ < 6) {
+                    active.append(p[1]).append('@').append(p[2]).append('=').append(events).append(' ');
+                }
+            } else if (silentShown++ < 12) {
+                silent.append(p[1]).append('@').append(p[2]).append('/').append(outcome).append(' ');
+            }
+        }
+        Log.w(TAG, "PUSH_STATUS: " + header + "; параметров=" + rows
+                + ", с событиями=" + withEvents + ", исходы=" + byOutcome);
+        Log.w(TAG, "PUSH_STATUS молчат: " + silent + "| идут: " + active);
     }
 
     private String buildSubscribeCommand(List<BydFidSpec.Resolved> pushList) {
@@ -404,7 +504,12 @@ public final class BydTelemetryManager {
             return;
         }
         long now = System.currentTimeMillis();
-        long interval = pushStreamAlive ? SLOW_POLL_INTERVAL_MS : FALLBACK_POLL_INTERVAL_MS;
+        // push «жив» по heartbeat, но события по части параметров могут не приходить —
+        // такие параметры опрашиваем сами, иначе они замирают на значении со старта
+        List<BydFidSpec.Resolved> stale = pushStreamAlive
+                ? collectStalePushFields(now) : new ArrayList<>();
+        boolean needFast = !pushStreamAlive || !stale.isEmpty();
+        long interval = needFast ? FALLBACK_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
         if (now - lastPollMs < interval) {
             return;
         }
@@ -415,9 +520,26 @@ public final class BydTelemetryManager {
         }
         ensureCatalogLoaded(ctx);
 
-        List<BydFidSpec.Resolved> list = pushStreamAlive
-                ? resolvedTable.slowPollList
-                : resolvedTable.initialPollList;
+        List<BydFidSpec.Resolved> list;
+        if (pushStreamAlive) {
+            list = new ArrayList<>(resolvedTable.slowPollList);
+            for (BydFidSpec.Resolved r : stale) {
+                if (!list.contains(r)) {
+                    list.add(r);
+                }
+            }
+            if (!stale.isEmpty() && now - lastStaleLogMs > 30_000L) {
+                lastStaleLogMs = now;
+                StringBuilder names = new StringBuilder();
+                for (int i = 0; i < stale.size() && i < 10; i++) {
+                    names.append(i > 0 ? ", " : "").append(stale.get(i).spec.field);
+                }
+                Log.w(TAG, "Push не обновляет " + stale.size() + " полей дольше "
+                        + (PUSH_STALE_MS / 1000) + " с, опрашиваю сам: " + names);
+            }
+        } else {
+            list = resolvedTable.initialPollList;
+        }
 
         if (!hybridChecked) {
             hybridChecked = true;
@@ -433,7 +555,28 @@ public final class BydTelemetryManager {
             list = withHybrid;
         }
 
-        executeBatchPoll(ctx, list, pushStreamAlive ? "SLOW_POLL" : "FALLBACK_POLL");
+        executeBatchPoll(ctx, list, !pushStreamAlive ? "FALLBACK_POLL"
+                : (stale.isEmpty() ? "SLOW_POLL" : "STALE_POLL"));
+    }
+
+    /** push-параметры, по которым давно не было данных */
+    private List<BydFidSpec.Resolved> collectStalePushFields(long now) {
+        List<BydFidSpec.Resolved> result = new ArrayList<>();
+        if (resolvedTable == null || resolvedTable.pushList == null) {
+            return result;
+        }
+        synchronized (snapshotLock) {
+            for (BydFidSpec.Resolved r : resolvedTable.pushList) {
+                if (r.spec.hybridOnly && !hybridDetected) {
+                    continue;
+                }
+                Long ts = snapshot.fieldTimestamps.get(r.spec.field);
+                if (ts == null || now - ts > PUSH_STALE_MS) {
+                    result.add(r);
+                }
+            }
+        }
+        return result;
     }
 
     private void detectHybridIfPresent(Context ctx) {
@@ -680,19 +823,53 @@ public final class BydTelemetryManager {
         return all;
     }
 
+    // Склейка обновлений: данные приходят пачками, а перерисовка карточек тяжёлая.
+    // В UI уходит только самый свежий снимок, не чаще раза в LISTENER_MIN_INTERVAL_MS.
+    private static final long LISTENER_MIN_INTERVAL_MS = 250L;
+    private final Object deliverLock = new Object();
+    private BydVehicleSnapshot pendingCopy;
+    private String pendingField;
+    private boolean deliveryScheduled;
+    private long lastDeliveredAt;
+
     private void notifyListeners(BydVehicleSnapshot copy, String changedField) {
         if (listeners.isEmpty()) {
             return;
         }
-        mainHandler.post(() -> {
-            for (TelemetryListener l : listeners) {
-                try {
-                    l.onTelemetryUpdated(copy, changedField);
-                } catch (Throwable t) {
-                    Log.w(TAG, "Ошибка в слушателе телеметрии: " + t.getMessage());
-                }
+        long delay;
+        synchronized (deliverLock) {
+            pendingCopy = copy;
+            pendingField = changedField;
+            if (deliveryScheduled) {
+                return;
             }
-        });
+            deliveryScheduled = true;
+            delay = Math.max(0L, lastDeliveredAt + LISTENER_MIN_INTERVAL_MS - SystemClock.uptimeMillis());
+        }
+        mainHandler.postDelayed(this::deliverPending, delay);
+    }
+
+    private void deliverPending() {
+        BydVehicleSnapshot copy;
+        String changedField;
+        synchronized (deliverLock) {
+            copy = pendingCopy;
+            changedField = pendingField;
+            pendingCopy = null;
+            pendingField = null;
+            deliveryScheduled = false;
+            lastDeliveredAt = SystemClock.uptimeMillis();
+        }
+        if (copy == null) {
+            return;
+        }
+        for (TelemetryListener l : listeners) {
+            try {
+                l.onTelemetryUpdated(copy, changedField);
+            } catch (Throwable t) {
+                Log.w(TAG, "Ошибка в слушателе телеметрии: " + t.getMessage());
+            }
+        }
     }
 
     private static void closeQuietly(Socket socket) {

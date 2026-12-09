@@ -178,10 +178,21 @@ public final class AcCoreServer {
             }
         }, "ac-core-server");
         serverThread.start();
-        try {
-            Looper.loop();
-        } catch (Throwable e) {
-            Log.w(TAG, "Looper 退出: " + e);
+        // Исключение в обработчике (например, прошивка падает в стандартном onDataChanged коробки
+        // передач под uid shell) прерывает Looper.loop(). Раньше процесс после этого засыпал:
+        // команды по сокету отвечали, а push-события больше не обрабатывались. Теперь возвращаемся
+        // в цикл; упавшее сообщение уже снято с очереди, остальные обрабатываются как обычно.
+        Log.i(TAG, "Защита Looper включена");
+        int looperFailures = 0;
+        while (looperFailures < 1000) {
+            try {
+                Looper.loop();
+                Log.w(TAG, "Looper завершил работу штатно");
+                break;
+            } catch (Throwable e) {
+                looperFailures++;
+                Log.w(TAG, "Looper 退出: " + e + " (возврат в цикл, сбоев: " + looperFailures + ")");
+            }
         }
         try {
             Thread.sleep(Long.MAX_VALUE);

@@ -132,6 +132,7 @@ public class GlobalBarService extends Service {
     private int windLevel = 0;
     private int airDirection = 0;
     private long acCooldownUntil = 0L;
+    private ClimatePopup climatePopup;
 
     private final Runnable statusTicker = new Runnable() {
         @Override
@@ -194,6 +195,57 @@ public class GlobalBarService extends Service {
         }
     }
 
+    /**
+     * Команда панели извне (например, от кнопки руля): climate, map, tech, music, apps, cast,
+     * desktop. Возвращает false, если служба панели сейчас не запущена.
+     */
+    public static boolean runCommand(String command) {
+        final GlobalBarService service = instance;
+        if (service == null || command == null) {
+            return false;
+        }
+        service.handler.post(() -> service.handleCommand(command));
+        return true;
+    }
+
+    private void handleCommand(String command) {
+        switch (command) {
+            case "climate":
+                toggleClimatePopup();
+                break;
+            case "map":
+                toggleFloatingMap();
+                break;
+            case "tech":
+                toggleTechPanel();
+                break;
+            case "music":
+                openMusicApp();
+                break;
+            case "apps":
+                openAppDrawer();
+                break;
+            case "cast":
+                toggleCast();
+                break;
+            case "desktop":
+                openDesktop();
+                break;
+            case "home":
+                handleHome();
+                break;
+            case "back":
+                handleBack();
+                break;
+            case "recents":
+                handleRecents();
+                break;
+            default:
+                Log.w(TAG, "Неизвестная команда панели: " + command);
+                break;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -219,6 +271,9 @@ public class GlobalBarService extends Service {
 
     @Override
     public void onDestroy() {
+        if (climatePopup != null) {
+            climatePopup.hide();
+        }
         removeStatusBar();
         removeNavBar();
         // 两个开关都关闭时，恢复原车系统栏
@@ -545,6 +600,8 @@ public class GlobalBarService extends Service {
                 () -> sendAcCommand("frontDefrost", isFrontDefrostOn ? 0 : 1));
         bindButton(root.findViewById(R.id.btn_defrost_rear),
                 () -> sendAcCommand("rearDefrost", isRearDefrostOn ? 0 : 1));
+        // нажатие на температуру открывает окно климата с крупными кнопками
+        bindButton(root.findViewById(R.id.ac_temp_text), this::toggleClimatePopup);
 
         // 右侧功能按钮
         bindButton(root.findViewById(R.id.btn_floating_map), this::toggleFloatingMap);
@@ -725,6 +782,82 @@ public class GlobalBarService extends Service {
         img.setColorFilter(iconTint(), PorterDuff.Mode.SRC_IN);
     }
 
+    private boolean isClimatePopupShown() {
+        return climatePopup != null && climatePopup.isShown();
+    }
+
+    private void toggleClimatePopup() {
+        if (climatePopup == null) {
+            climatePopup = new ClimatePopup(this, new ClimatePopup.Host() {
+                @Override
+                public int overlayType() {
+                    return overlayWindowType();
+                }
+
+                @Override
+                public boolean isAcOn() {
+                    return isAcOn;
+                }
+
+                @Override
+                public int temp() {
+                    return currentTemp;
+                }
+
+                @Override
+                public int minTemp() {
+                    return MIN_TEMP;
+                }
+
+                @Override
+                public int maxTemp() {
+                    return MAX_TEMP;
+                }
+
+                @Override
+                public int wind() {
+                    return windLevel;
+                }
+
+                @Override
+                public int direction() {
+                    return airDirection;
+                }
+
+                @Override
+                public boolean frontDefrost() {
+                    return isFrontDefrostOn;
+                }
+
+                @Override
+                public boolean rearDefrost() {
+                    return isRearDefrostOn;
+                }
+
+                @Override
+                public void send(String key, int value) {
+                    sendAcCommand(key, value);
+                }
+
+                @Override
+                public void toast(String message) {
+                    GlobalBarService.this.toast(message);
+                }
+
+                @Override
+                public Bitmap asset(String path) {
+                    return loadAsset(path);
+                }
+
+                @Override
+                public void requestRefresh() {
+                    refreshAcState();
+                }
+            });
+        }
+        climatePopup.toggle();
+    }
+
     private void toggleTechPanel() {
         MainActivity activity = MainActivity.getInstance();
         if (activity != null) {
@@ -754,7 +887,7 @@ public class GlobalBarService extends Service {
                 return;
             }
             handler.post(() -> {
-                if (navBarAdded) {
+                if (navBarAdded || isClimatePopupShown()) {
                     applyAcState(state);
                 }
             });
@@ -767,6 +900,9 @@ public class GlobalBarService extends Service {
         if ("power".equals(key)) {
             isAcOn = value != 0;
             updateAcTempDisplay(navBarView);
+            if (climatePopup != null) {
+                climatePopup.refresh();
+            }
         }
         AcCoreBridge.get().setValue(this, key, value, (success, message, state) -> {
             if (!success) {
@@ -774,7 +910,7 @@ public class GlobalBarService extends Service {
                 return;
             }
             handler.post(() -> {
-                if (!navBarAdded) {
+                if (!navBarAdded && !isClimatePopupShown()) {
                     return;
                 }
                 if (state != null) {
@@ -834,6 +970,9 @@ public class GlobalBarService extends Service {
         }
         if (displayChanged) {
             updateAcTempDisplay(navBarView);
+        }
+        if (climatePopup != null) {
+            climatePopup.refresh();
         }
     }
 

@@ -1,0 +1,95 @@
+--- a/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
++++ b/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
+@@ -40,6 +40,9 @@
+ 
+     private static final long SLOW_POLL_INTERVAL_MS = 10_000L;
+     private static final long FALLBACK_POLL_INTERVAL_MS = 3_000L;
++    /** Если push-поле не обновлялось дольше этого времени — подстраховываем обычным опросом */
++    private static final long PUSH_STALE_MS = 4_000L;
++    private long lastStaleLogMs;
+     private static final long PUSH_RECONNECT_INITIAL_MS = 2_000L;
+     private static final long PUSH_RECONNECT_MAX_MS = 15_000L;
+ 
+@@ -273,7 +276,7 @@
+ 
+                 int okCount = 0;
+                 for (String o : outcomes.values()) {
+-                    if ("OK".equals(o) || "SENT".equals(o)) {
++                    if (o.startsWith("OK") || o.startsWith("SENT")) {
+                         okCount++;
+                     }
+                 }
+@@ -405,7 +408,12 @@
+             return;
+         }
+         long now = System.currentTimeMillis();
+-        long interval = pushStreamAlive ? SLOW_POLL_INTERVAL_MS : FALLBACK_POLL_INTERVAL_MS;
++        // push «жив» по heartbeat, но события по части параметров могут не приходить —
++        // такие параметры опрашиваем сами, иначе они замирают на значении со старта
++        List<BydFidSpec.Resolved> stale = pushStreamAlive
++                ? collectStalePushFields(now) : new ArrayList<>();
++        boolean needFast = !pushStreamAlive || !stale.isEmpty();
++        long interval = needFast ? FALLBACK_POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+         if (now - lastPollMs < interval) {
+             return;
+         }
+@@ -416,9 +424,26 @@
+         }
+         ensureCatalogLoaded(ctx);
+ 
+-        List<BydFidSpec.Resolved> list = pushStreamAlive
+-                ? resolvedTable.slowPollList
+-                : resolvedTable.initialPollList;
++        List<BydFidSpec.Resolved> list;
++        if (pushStreamAlive) {
++            list = new ArrayList<>(resolvedTable.slowPollList);
++            for (BydFidSpec.Resolved r : stale) {
++                if (!list.contains(r)) {
++                    list.add(r);
++                }
++            }
++            if (!stale.isEmpty() && now - lastStaleLogMs > 30_000L) {
++                lastStaleLogMs = now;
++                StringBuilder names = new StringBuilder();
++                for (int i = 0; i < stale.size() && i < 10; i++) {
++                    names.append(i > 0 ? ", " : "").append(stale.get(i).spec.field);
++                }
++                Log.w(TAG, "Push не обновляет " + stale.size() + " полей дольше "
++                        + (PUSH_STALE_MS / 1000) + " с, опрашиваю сам: " + names);
++            }
++        } else {
++            list = resolvedTable.initialPollList;
++        }
+ 
+         if (!hybridChecked) {
+             hybridChecked = true;
+@@ -434,7 +459,28 @@
+             list = withHybrid;
+         }
+ 
+-        executeBatchPoll(ctx, list, pushStreamAlive ? "SLOW_POLL" : "FALLBACK_POLL");
++        executeBatchPoll(ctx, list, !pushStreamAlive ? "FALLBACK_POLL"
++                : (stale.isEmpty() ? "SLOW_POLL" : "STALE_POLL"));
++    }
++
++    /** push-параметры, по которым давно не было данных */
++    private List<BydFidSpec.Resolved> collectStalePushFields(long now) {
++        List<BydFidSpec.Resolved> result = new ArrayList<>();
++        if (resolvedTable == null || resolvedTable.pushList == null) {
++            return result;
++        }
++        synchronized (snapshotLock) {
++            for (BydFidSpec.Resolved r : resolvedTable.pushList) {
++                if (r.spec.hybridOnly && !hybridDetected) {
++                    continue;
++                }
++                Long ts = snapshot.fieldTimestamps.get(r.spec.field);
++                if (ts == null || now - ts > PUSH_STALE_MS) {
++                    result.add(r);
++                }
++            }
++        }
++        return result;
+     }
+ 
+     private void detectHybridIfPresent(Context ctx) {

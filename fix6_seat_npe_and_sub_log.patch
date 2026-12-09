@@ -1,0 +1,44 @@
+--- a/app/src/main/java/cn/youth996/ui/telemetry/BydMetricRegistry.java
++++ b/app/src/main/java/cn/youth996/ui/telemetry/BydMetricRegistry.java
+@@ -439,7 +439,9 @@
+         return val(t + " °C", tone);
+     }
+ 
+-    private static int normalizeSeatSetting(int settingVal) {
++    // Integer, а не int: иначе тернарный оператор `cond ? normalizeSeatSetting(x) : seatField`
++    // распаковывает null второй ветки и роняет приложение (NPE), пока данных по сиденью ещё нет
++    private static Integer normalizeSeatSetting(int settingVal) {
+         if (settingVal <= 1) return 0;
+         return settingVal - 1;
+     }
+--- a/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
++++ b/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
+@@ -280,8 +280,26 @@
+                         okCount++;
+                     }
+                 }
+-                Log.i(TAG, "Push-подписка активна: ok=" + okCount + "/" + outcomes.size()
+-                        + " (catalogMoved=" + resolvedTable.catalogMovedCount + ")");
++                String subSummary = "Push-подписка активна: ok=" + okCount + "/" + outcomes.size()
++                        + " (catalogMoved=" + resolvedTable.catalogMovedCount + ")";
++                if (okCount < outcomes.size()) {
++                    // Покажем, чем именно подписка отклонена (разные статусы, до 8 штук)
++                    Map<String, Integer> byStatus = new LinkedHashMap<>();
++                    for (String o : outcomes.values()) {
++                        if (!(o.startsWith("OK") || o.startsWith("SENT"))) {
++                            byStatus.merge(o, 1, Integer::sum);
++                        }
++                    }
++                    StringBuilder st = new StringBuilder();
++                    int shown = 0;
++                    for (Map.Entry<String, Integer> e : byStatus.entrySet()) {
++                        if (shown++ >= 8) break;
++                        st.append(" [").append(e.getKey()).append(" x").append(e.getValue()).append(']');
++                    }
++                    Log.w(TAG, subSummary + ", отклонено:" + st);
++                } else {
++                    Log.i(TAG, subSummary);
++                }
+ 
+                 String line;
+                 while (running && (line = reader.readLine()) != null) {

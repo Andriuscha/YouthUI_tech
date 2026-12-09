@@ -55,6 +55,8 @@ public class WeatherManager {
         public int code;
         public String text;
         public int iconRes;
+        /** Источник координат: gps / ip / default (пусто — неизвестно) */
+        public String geoSource = "";
     }
 
     public interface Callback {
@@ -72,9 +74,11 @@ public class WeatherManager {
     private static final String KEY_LON = "weather_lon";
     private static final String KEY_GEO_TIME = "weather_geo_time";
     private static final String KEY_GEO_SOURCE = "weather_geo_source";
+    private static final String KEY_WEATHER_SRC = "weather_info_source";
 
     private static final String GEO_SOURCE_GPS = "gps";
     private static final String GEO_SOURCE_IP = "ip";
+    private static final String GEO_SOURCE_DEFAULT = "default";
 
     /** Город и координаты по умолчанию (Минск, Беларусь) */
     private static final String DEFAULT_CITY = "Минск";
@@ -157,11 +161,13 @@ public class WeatherManager {
         final String city;
         final double lat;
         final double lon;
+        final String source;
 
-        GeoLocation(String city, double lat, double lon) {
+        GeoLocation(String city, double lat, double lon, String source) {
             this.city = city;
             this.lat = lat;
             this.lon = lon;
+            this.source = source;
         }
     }
 
@@ -190,6 +196,7 @@ public class WeatherManager {
         info.temp = prefs.getInt(KEY_TEMP, 0);
         info.tempMax = prefs.getInt(KEY_MAX, 0);
         info.tempMin = prefs.getInt(KEY_MIN, 0);
+        info.geoSource = prefs.getString(KEY_WEATHER_SRC, "");
         info.text = weatherText(info.code);
         info.iconRes = weatherIcon(info.code);
         return info;
@@ -258,6 +265,7 @@ public class WeatherManager {
                 .putInt(KEY_MAX, info.tempMax)
                 .putInt(KEY_MIN, info.tempMin)
                 .putInt(KEY_CODE, info.code)
+                .putString(KEY_WEATHER_SRC, info.geoSource == null ? "" : info.geoSource)
                 .apply();
     }
 
@@ -272,7 +280,7 @@ public class WeatherManager {
         }
 
         // 2. Резервный источник: wttr.in
-        return fetchFromWttr(geo.city);
+        return fetchFromWttr(geo.city, geo.source);
     }
 
     private WeatherInfo fetchFromOpenMeteo(GeoLocation geo) {
@@ -298,6 +306,7 @@ public class WeatherManager {
             info.code = wwoCode;
             info.text = weatherText(info.code);
             info.iconRes = weatherIcon(info.code);
+            info.geoSource = geo.source;
             Log.i(TAG, "Погода получена (Open-Meteo): " + info.city
                     + " " + info.text + " " + info.temp + "°C");
             return info;
@@ -307,7 +316,7 @@ public class WeatherManager {
         }
     }
 
-    private WeatherInfo fetchFromWttr(String city) {
+    private WeatherInfo fetchFromWttr(String city, String geoSource) {
         try {
             String queryCity = city == null || city.isEmpty() ? DEFAULT_CITY : city;
             String url = "https://wttr.in/" + URLEncoder.encode(queryCity, "UTF-8")
@@ -324,6 +333,7 @@ public class WeatherManager {
             info.tempMin = today.getInt("mintempC");
             info.text = weatherText(info.code);
             info.iconRes = weatherIcon(info.code);
+            info.geoSource = geoSource;
             Log.i(TAG, "Погода получена (wttr.in): " + info.city
                     + " " + info.text + " " + info.temp + "°C");
             return info;
@@ -347,7 +357,8 @@ public class WeatherManager {
         float cachedLon = prefs.getFloat(KEY_LON, Float.NaN);
         if (cachedCity != null && !Float.isNaN(cachedLat) && !Float.isNaN(cachedLon)
                 && geoAge < GEO_TTL) {
-            return new GeoLocation(cachedCity, cachedLat, cachedLon);
+            return new GeoLocation(cachedCity, cachedLat, cachedLon,
+                    prefs.getString(KEY_GEO_SOURCE, GEO_SOURCE_IP));
         }
 
         // 2. Резерв: ipwho.is (HTTPS, содержит город и координаты)
@@ -389,9 +400,10 @@ public class WeatherManager {
         }
 
         if (cachedCity != null && !Float.isNaN(cachedLat) && !Float.isNaN(cachedLon)) {
-            return new GeoLocation(cachedCity, cachedLat, cachedLon);
+            return new GeoLocation(cachedCity, cachedLat, cachedLon,
+                    prefs.getString(KEY_GEO_SOURCE, GEO_SOURCE_IP));
         }
-        return new GeoLocation(DEFAULT_CITY, DEFAULT_LAT, DEFAULT_LON);
+        return new GeoLocation(DEFAULT_CITY, DEFAULT_LAT, DEFAULT_LON, GEO_SOURCE_DEFAULT);
     }
 
     /** Получить координаты через системный GPS / Network LocationManager */
@@ -642,7 +654,15 @@ public class WeatherManager {
                 .putString(KEY_GEO_SOURCE, source)
                 .apply();
         Log.i(TAG, "Определён город [" + source + "]: " + city + " (" + lat + ", " + lon + ")");
-        return new GeoLocation(city, lat, lon);
+        return new GeoLocation(city, lat, lon, source);
+    }
+
+    /** Иконка источника координат для подписи города (0 — не показывать) */
+    public static int geoSourceIcon(String source) {
+        if (GEO_SOURCE_GPS.equals(source)) return R.drawable.ic_geo_gps;
+        if (GEO_SOURCE_IP.equals(source)) return R.drawable.ic_geo_ip;
+        if (GEO_SOURCE_DEFAULT.equals(source)) return R.drawable.ic_geo_default;
+        return 0;
     }
 
     private static String localizeCityName(String raw) {

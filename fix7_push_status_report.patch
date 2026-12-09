@@ -1,0 +1,101 @@
+--- a/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
++++ b/app/src/main/java/cn/youth996/ui/telemetry/BydTelemetryManager.java
+@@ -75,6 +75,7 @@
+     private volatile Map<Integer, String> pushSubOutcomes = Collections.emptyMap();
+     private volatile boolean catalogLoaded;
+     private volatile boolean hybridDetected;
++    private volatile int pushSessionId;
+     private volatile boolean hybridChecked;
+ 
+     private Thread pushThread;
+@@ -301,6 +302,8 @@
+                     Log.i(TAG, subSummary);
+                 }
+ 
++                schedulePushStatusReport(ctx, ++pushSessionId);
++
+                 String line;
+                 while (running && (line = reader.readLine()) != null) {
+                     if (line.startsWith("E ")) {
+@@ -326,6 +329,81 @@
+         }
+     }
+ 
++    /**
++     * Диагностика push: через 30 и 120 секунд после подписки спрашиваем у службы на машине
++     * её собственную статистику и пишем сводку в лог (уровень WARN, чтобы не потерялась).
++     * Видно, получает ли сама служба события от прошивки, и по каким параметрам нет ни одного.
++     */
++    private void schedulePushStatusReport(final Context ctx, final int session) {
++        Thread t = new Thread(() -> {
++            long[] delays = {30_000L, 90_000L};
++            for (long d : delays) {
++                sleepQuietly(d);
++                if (!running || !pushStreamAlive || session != pushSessionId) {
++                    return;
++                }
++                logPushStatus(ctx);
++            }
++        }, "byd-push-report");
++        t.setDaemon(true);
++        t.start();
++    }
++
++    private void logPushStatus(Context ctx) {
++        List<String> lines = AcCoreBridge.get().sendMultiLineCommandSync(
++                ctx, "PUSH_STATUS", "PUSH_STATUS_END");
++        if (lines == null || lines.isEmpty()) {
++            Log.w(TAG, "PUSH_STATUS: нет ответа от службы");
++            return;
++        }
++        String header = "";
++        int rows = 0;
++        int withEvents = 0;
++        Map<String, Integer> byOutcome = new LinkedHashMap<>();
++        StringBuilder silent = new StringBuilder();
++        StringBuilder active = new StringBuilder();
++        int silentShown = 0;
++        int activeShown = 0;
++        for (String line : lines) {
++            if (line.startsWith("PUSH_STATUS_BEGIN")) {
++                header = line;
++                continue;
++            }
++            if (!line.startsWith("ROW ")) {
++                continue;
++            }
++            // ROW fid dev исход(может содержать пробелы) events lastInt lastDouble lastTs
++            String[] p = line.split("\\s+");
++            int n = p.length;
++            if (n < 8) {
++                continue;
++            }
++            int events;
++            try {
++                events = Integer.parseInt(p[n - 4]);
++            } catch (NumberFormatException e) {
++                continue;
++            }
++            StringBuilder outcome = new StringBuilder();
++            for (int i = 3; i < n - 4; i++) {
++                outcome.append(i > 3 ? " " : "").append(p[i]);
++            }
++            rows++;
++            byOutcome.merge(outcome.toString(), 1, Integer::sum);
++            if (events > 0) {
++                withEvents++;
++                if (activeShown++ < 6) {
++                    active.append(p[1]).append('@').append(p[2]).append('=').append(events).append(' ');
++                }
++            } else if (silentShown++ < 12) {
++                silent.append(p[1]).append('@').append(p[2]).append('/').append(outcome).append(' ');
++            }
++        }
++        Log.w(TAG, "PUSH_STATUS: " + header + "; параметров=" + rows
++                + ", с событиями=" + withEvents + ", исходы=" + byOutcome);
++        Log.w(TAG, "PUSH_STATUS молчат: " + silent + "| идут: " + active);
++    }
++
+     private String buildSubscribeCommand(List<BydFidSpec.Resolved> pushList) {
+         StringBuilder sb = new StringBuilder("SUB");
+         int count = Math.min(pushList.size(), BydFidCatalog.MAX_PUSH_SUBSCRIPTIONS);

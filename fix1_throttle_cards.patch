@@ -1,0 +1,45 @@
+--- a/app/src/main/java/cn/youth996/ui/core/CardConfigDialogs.java
++++ b/app/src/main/java/cn/youth996/ui/core/CardConfigDialogs.java
+@@ -4,6 +4,9 @@
+ import android.content.Context;
+ import android.content.Intent;
+ import android.graphics.Typeface;
++import android.os.Handler;
++import android.os.Looper;
++import android.os.SystemClock;
+ import android.util.TypedValue;
+ import android.view.Gravity;
+ import android.view.View;
+@@ -46,11 +49,29 @@
+     private CardConfigDialogs() {
+     }
+ 
++    // Ограничение частоты: ползунки вызывают это на каждый пиксель, а пересчёт
++    // раскладки рабочего стола тяжёлый. Отправляем не чаще раза в MIN_NOTIFY_INTERVAL_MS,
++    // при этом последнее значение всегда доходит.
++    private static final long MIN_NOTIFY_INTERVAL_MS = 150L;
++    private static final Handler NOTIFY_HANDLER = new Handler(Looper.getMainLooper());
++    private static Runnable pendingNotify;
++    private static long lastNotifyAt;
++
+     public static void notifyCardsAndWidgetsChanged(Context ctx) {
+         if (ctx == null) return;
+-        Intent intent = new Intent(MainActivity.ACTION_DESKTOP_WIDGETS_CHANGED);
+-        intent.setPackage(ctx.getPackageName());
+-        ctx.sendBroadcast(intent);
++        final Context app = ctx.getApplicationContext();
++        if (pendingNotify != null) {
++            NOTIFY_HANDLER.removeCallbacks(pendingNotify);
++        }
++        long wait = Math.max(0L, lastNotifyAt + MIN_NOTIFY_INTERVAL_MS - SystemClock.uptimeMillis());
++        pendingNotify = () -> {
++            pendingNotify = null;
++            lastNotifyAt = SystemClock.uptimeMillis();
++            Intent intent = new Intent(MainActivity.ACTION_DESKTOP_WIDGETS_CHANGED);
++            intent.setPackage(app.getPackageName());
++            app.sendBroadcast(intent);
++        };
++        NOTIFY_HANDLER.postDelayed(pendingNotify, wait);
+     }
+ 
+     public static void showSingleCardConfigDialog(Context ctx, String cardId, Runnable onChanged) {
